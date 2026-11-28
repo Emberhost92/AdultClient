@@ -4,9 +4,9 @@
 
 # Adult Client
 
-**406 porn providers, including 376 porn and sex-video sources, 6 live-cam platforms and 178,151 model/performer entries in one local Windows app.** Search multiple or all available search sources with one query, combine your favorite cams across providers, and find models by tags, categories and attributes. Available in English and German.
+**406 porn providers, including 376 porn and sex-video sources, 6 live-cam platforms and 135,188 model/performer source catalogue entries in one local Windows app.** Search multiple or all available search sources with one query, combine your favorite cams across providers, and find models by tags, categories and attributes. Available in English and German.
 
-**406 Pornoanbieter, darunter 376 Porno- und Sexvideo-Quellen, 6 Live-Cam-Plattformen und 178.151 Modell-/Performereinträge – in einer Oberfläche auf deinem Windows-PC.**
+**406 Pornoanbieter, darunter 376 Porno- und Sexvideo-Quellen, 6 Live-Cam-Plattformen und 135.188 Modell-/Performer-Quellkatalogeinträge – in einer Oberfläche auf deinem Windows-PC.**
 
 Eine Suche über mehrere oder alle verfügbaren Suchquellen, deine Lieblings-Cams verschiedener Hoster kombinieren und Modelle nach Tags, Kategorien und Merkmalen entdecken. Portable Windows-App mit englischer und deutscher Oberfläche.
 
@@ -14,13 +14,13 @@ Eine Suche über mehrere oder alle verfügbaren Suchquellen, deine Lieblings-Cam
 | --- | --- |
 | **Tube & Player** | **376 sources of sex videos**, for example Pornhub, XVideos, XNXX, xHamster, YouPorn and Eporner. One search instead of opening every site. / **376 Quellen mit Sexvideos**, z. B. Pornhub, XVideos, XNXX, xHamster, YouPorn und Eporner. Eine gemeinsame Suche statt jede Seite einzeln zu öffnen. |
 | **Live & Multicam** | **6 platforms:** Stripchat, Chaturbate, BongaCams, CamSoda, CAM4 and XloveCam. Combine favorite cams across providers in Multicam, groups and favorites. / **6 Plattformen:** Stripchat, Chaturbate, BongaCams, CamSoda, CAM4 und XloveCam. Lieblings-Cams verschiedener Hoster in Multicam, Gruppen und Favoriten bündeln. |
-| **Star Finder** | **178,151 porn star and performer entries:** biographies, images, studios and scenes; filter by tags, categories and attributes. Separate database updates. / **178.151 Pornostar- und Performereinträge:** Biografien, Bilder, Studios und Szenen; nach Tags, Kategorien und Merkmalen filtern. Separate Datenbank-Updates. |
+| **Star Finder** | **135,188 performer source catalogue entries:** biographies, images, studios and scenes; filter by tags, categories and attributes. Separate database updates. / **135.188 Performer-Quellkatalogeinträge:** Biografien, Bilder, Studios und Szenen; nach Tags, Kategorien und Merkmalen filtern. Separate Datenbank-Updates. |
 | **Downloads & Offline** | Download sex videos from supported providers and play them locally. / Sexvideos unterstützter Anbieter herunterladen und lokal abspielen. |
 | **Design & Updates** | Tailor the interface to your needs: customize colours, fonts, language and appearance. Update the program and model data separately. / Passe die Oberfläche an deine Bedürfnisse an: Farben, Schriften, Sprache und Darstellung individuell gestalten. Programm und Modelldaten separat aktualisieren. |
 
-<p><strong>Get started / Für den Einstieg:</strong> <a href="https://github.com/Emberhost92/AdultClient/releases/download/v0.3.9-beta.1/AdultClient-0.3.9-beta.1-Windows-Komplett.zip">Download complete package / Komplettpaket herunterladen</a> · <a href="#english">English guide</a> · <a href="#deutsch">Deutsche Anleitung</a></p>
+<p><strong>Get started / Für den Einstieg:</strong> <a href="https://github.com/Emberhost92/AdultClient/releases/download/v0.3.13-beta.1/AdultClient-0.3.13-beta.1-Windows.zip">Download program / Programm herunterladen</a> · <a href="https://github.com/Emberhost92/AdultClient/releases/tag/data-2026-10-22">Model data / Modelldaten</a> · <a href="#english">English guide</a> · <a href="#deutsch">Deutsche Anleitung</a></p>
 
-**Snapshot / Stand:** 22.10.2026 · Program / Programm 0.3.9-beta.1 · Data package / Datenpaket 2026-10-21. Counts refer to catalogue entries; the same person may have separate source profiles. / Gezählt sind Katalogeinträge; Quellprofile derselben Person können getrennt vorkommen.
+**Documentation checked / Dokumentation geprüft:** 28.11.2026 · Program / Programm 0.3.13-beta.1 · Data package / Datenpaket 2026-10-22. Counts refer to catalogue entries; the same person may have separate source profiles. / Gezählt sind Katalogeinträge; Quellprofile derselben Person können getrennt vorkommen.
 
 ## Features / Funktionen
 
@@ -186,7 +186,7 @@ The public Chaturbate list requires **your own affiliate campaign code (`wm`)**.
 
 ### What can I find in Star Finder?
 
-**Star Finder is a local, searchable library of porn stars and performers with 178,151 catalogue entries in the published package** (as of October 21, 2026). The downloadable data package includes previously stored research results. This counts profile and source entries, not necessarily the same number of distinct people. Depending on the profile and available source data, you can find:
+**Star Finder is a local, searchable library of porn stars and performers with 135,188 source catalogue entries in the published package** (as of October 22, 2026). The downloadable data package includes previously stored research results. This counts rows in the published source catalogue, not unique people; stored enrichment is additional. Depending on the profile and available source data, you can find:
 
 | Area | Examples of available information |
 | --- | --- |
@@ -254,7 +254,7 @@ Für die öffentliche Chaturbate-Liste benötigst du deinen **eigenen Affiliate-
 
 ### Was finde ich im Star Finder?
 
-Der **Star Finder ist eine lokale, durchsuchbare Bibliothek für Pornostars und Performer mit aktuell 178.151 Katalogeinträgen im veröffentlichten Paket** (Stand 21.10.2026). Das herunterladbare Datenpaket bringt bereits gespeicherte Rechercheergebnisse mit. Die Zahl zählt Profil- und Quelleneinträge; sie ist keine Zusage über ebenso viele eindeutig unterschiedliche Personen. Je nach Profil und Quellenstand findest du:
+Der **Star Finder ist eine lokale, durchsuchbare Bibliothek für Pornostars und Performer mit aktuell 135.188 Quellkatalogeinträgen im veröffentlichten Paket** (Stand 22.10.2026). Das herunterladbare Datenpaket bringt bereits gespeicherte Rechercheergebnisse mit. Die Zahl zählt Einträge im veröffentlichten Quellkatalog, nicht eindeutige Personen; gespeicherte Anreicherungen kommen hinzu. Je nach Profil und Quellenstand findest du:
 
 | Bereich | Beispiele für enthaltene Angaben |
 | --- | --- |
@@ -316,17 +316,16 @@ Screenshots from version 0.3.1-beta.1. / Screenshots aus Version 0.3.1-beta.1.
 
 ## Downloads
 
-**Current program version / Aktuelle Programmversion: 0.3.9-beta.1**  
-**Model data / Modelldaten: 2026-10-21**
+**Current program version / Aktuelle Programmversion: 0.3.13-beta.1**  
+**Model data / Modelldaten: 2026-10-22**
 
 | Download | Contents / Inhalt | Size / Größe |
 | --- | --- | --- |
-| **[Windows-Komplett.zip](https://github.com/Emberhost92/AdultClient/releases/download/v0.3.9-beta.1/AdultClient-0.3.9-beta.1-Windows-Komplett.zip)** | Program + model data / Programm + Modelldaten | approx. / ca. 405 MB |
-| **[Windows.zip](https://github.com/Emberhost92/AdultClient/releases/download/v0.3.9-beta.1/AdultClient-0.3.9-beta.1-Windows.zip)** | Program only / Nur das Programm | approx. / ca. 36 MB |
-| **[star-data.sqlite3.gz](https://github.com/Emberhost92/AdultClient/releases/download/data-2026-10-21/star-data.sqlite3.gz)** | Separate model data package / Separates Modelldatenpaket | approx. / ca. 369 MB |
-| **[star-data.sqlite3.json](https://github.com/Emberhost92/AdultClient/releases/download/data-2026-10-21/star-data.sqlite3.json)** | Data package metadata and checksum / Beschreibung und Prüfsumme des Datenpakets | less than / kleiner als 1 KB |
+| **[Windows.zip](https://github.com/Emberhost92/AdultClient/releases/download/v0.3.13-beta.1/AdultClient-0.3.13-beta.1-Windows.zip)** | Program only / Nur das Programm | 43.5 MB / 43,5 MB |
+| **[star-data.sqlite3.gz](https://github.com/Emberhost92/AdultClient/releases/download/data-2026-10-22/star-data.sqlite3.gz)** | Separate model data package / Separates Modelldatenpaket | 678.8 MB / 678,8 MB |
+| **[star-data.sqlite3.json](https://github.com/Emberhost92/AdultClient/releases/download/data-2026-10-22/star-data.sqlite3.json)** | Data package metadata and checksum / Beschreibung und Prüfsumme des Datenpakets | less than / kleiner als 1 KB |
 
-[All releases / Alle Veröffentlichungen](https://github.com/Emberhost92/AdultClient/releases) · [Current program release / Aktuelles Programm-Release](https://github.com/Emberhost92/AdultClient/releases/tag/v0.3.9-beta.1) · [Model data release / Modelldaten-Release](https://github.com/Emberhost92/AdultClient/releases/tag/data-2026-10-21)
+[All releases / Alle Veröffentlichungen](https://github.com/Emberhost92/AdultClient/releases) · [Current program release / Aktuelles Programm-Release](https://github.com/Emberhost92/AdultClient/releases/tag/v0.3.13-beta.1) · [Model data release / Modelldaten-Release](https://github.com/Emberhost92/AdultClient/releases/tag/data-2026-10-22)
 
 </details>
 
@@ -352,41 +351,37 @@ The affected area also appears in the title. / Der betroffene Bereich steht zus�
 ## English
 
 <details>
-<summary><strong>Open installation guide: complete package, separate installation and updates</strong></summary>
+<summary><strong>Open installation guide: program, model data and separate updates</strong></summary>
 
 ### 1. Requirements
 
 - 64-bit Windows with .NET Framework 4, which is normally available on current Windows versions.
 - A writable folder, such as `C:\AdultClient` or a folder inside Documents.
-- Several GB of free disk space: The model data package expands to approximately 1.6 GB. Downloads, updates and backups require additional space.
+- Several GB of free disk space: The model data package expands to approximately 2.83 GB. Downloads, updates and backups require additional space.
 - Internet access for live streams, tube sites, external images and updates. Locally stored model data remains searchable without an internet connection.
 
 **You do not need to install Python or Kodi separately.** The required runtime is included. The interface opens in your browser; the application runs locally on your PC.
 
-### 2. Recommended: Install the program and model data together
+### 2. Install the current program
 
-1. Download **Windows-Komplett.zip** using the link above. Alternatively, open the program release and expand **Assets**.
+1. Download **[AdultClient-0.3.13-beta.1-Windows.zip](https://github.com/Emberhost92/AdultClient/releases/download/v0.3.13-beta.1/AdultClient-0.3.13-beta.1-Windows.zip)** (43.5 MB).
 2. In Windows File Explorer, right-click the ZIP file and choose **Extract All…**.
-3. Open the fully extracted application folder.
-4. Double-click **`AdultClient.exe`**.
-5. On the first launch, wait while the model data is verified and extracted. The interface then opens automatically in your default browser.
+3. Open the fully extracted application folder and double-click **`AdultClient.exe`**.
+4. The interface opens in your default browser. Choose **Deutsch / English** in the sidebar as needed.
 
-There is no additional installation wizard. **Do not run the EXE from inside the ZIP file.** Keep the included subfolders next to the EXE; the EXE alone is not sufficient. Use a writable folder rather than `C:\Program Files`.
+**Do not run the EXE from inside the ZIP file.** Keep the included subfolders next to the EXE; the EXE alone is not sufficient. Use a writable folder rather than `C:\Program Files`. No separate Python or Kodi installation is needed.
 
-**With this option, you do not need to download the separate model data package as well.**
+**The current program ZIP does not include model data.** Install it separately using the next section. Older complete packages are not the current recommended download.
 
-### 3. Alternative: Install the program first, then download model data
+### 3. Recommended: Download model data inside the application
 
-Choose this option if you want to start with the smaller program download.
+1. Open **Settings → Updates & model images**.
+2. Click **Check for updates**.
+3. Under **Model data**, click **Download model data**. The published package is dated **October 22, 2026** and is approximately **679 MB**.
+4. Wait for downloading and verification to finish.
+5. Click **Apply model data and restart**. Alternatively, the prepared package is applied at the next normal application startup.
 
-1. Download **Windows.zip** and extract the entire archive using **Extract All…**.
-2. Launch `AdultClient.exe`.
-3. Open **Settings → Updates & model images**.
-4. Click **Check for updates**.
-5. Under **Model data**, click **Download model data**. Wait for the package to finish downloading and verifying.
-6. Click **Apply model data and restart**. Alternatively, the prepared package will be applied at the next normal application startup.
-
-The application downloads the matching data file and its verification information automatically. You do not need to select the two data files manually. Until you import the package, the supplied model collection is not installed.
+The application downloads the matching data file and its verification information automatically. You do not need to select the two data files manually. The source catalogue contains **135,188 entries**; the package also includes **299,834 scene records** and **690,852 image references**. These are database record counts, not unique people or downloaded images. The extracted database needs approximately **2.83 GB**, plus additional space for update staging and backups.
 
 ### 4. Alternative: Combine the program and model data manually
 
@@ -430,7 +425,7 @@ Open **Settings → Updates & model images → Check for updates**. Your install
 - Personal settings, API keys, cookies, notes, favorites, history and downloads are preserved. Program updates continue using your existing `userdata` folder.
 - You do not need a GitHub account for public downloads or in-app updates.
 
-**About the GitHub release page:** Program and data releases can be published independently. A release marked “Latest” may therefore contain model data only. For installation, explicitly choose the program release and its **Windows.zip** or **Windows-Komplett.zip** asset. **Code → Download ZIP**, **Source code** and **Source.zip** contain source code, not the ready-to-run Windows application.
+**About the GitHub release page:** Program and data releases can be published independently. A release marked “Latest” may therefore contain model data only. For installation, explicitly choose the program release and its **Windows.zip** asset. **Code → Download ZIP**, **Source code** and **Source.zip** contain source code, not the ready-to-run Windows application.
 
 ### 6. Language, images and personal connections
 
@@ -449,41 +444,37 @@ If the interface does not open, first check that the ZIP was fully extracted and
 ## Deutsch
 
 <details>
-<summary><strong>Installationsanleitung öffnen: Komplettpaket, getrennte Installation und Updates</strong></summary>
+<summary><strong>Installationsanleitung öffnen: Programm, Modelldaten und getrennte Updates</strong></summary>
 
 ### 1. Voraussetzungen
 
 - Windows 64 Bit mit .NET Framework 4, das auf aktuellen Windows-Versionen normalerweise vorhanden ist.
 - Einen beschreibbaren Ordner, zum Beispiel `C:\AdultClient` oder einen Ordner unter „Dokumente“.
-- Mehrere GB freien Speicherplatz: Das Modelldatenpaket wächst beim Entpacken auf etwa 1,6 GB. Für Downloads, Updates und Sicherungen wird zusätzlicher Platz benötigt.
+- Mehrere GB freien Speicherplatz: Das Modelldatenpaket wächst beim Entpacken auf etwa 2,83 GB. Für Downloads, Updates und Sicherungen wird zusätzlicher Platz benötigt.
 - Internet für Live-Streams, Tube-Seiten, das Laden externer Bilder und Updates. Lokal gespeicherte Modelldaten bleiben ohne Internet durchsuchbar.
 
 **Python und Kodi müssen nicht separat installiert werden.** Die benötigte Laufzeit ist enthalten. Die Oberfläche öffnet sich im Browser; das Programm läuft lokal auf deinem PC.
 
-### 2. Empfohlen: Programm und Modelldaten gemeinsam installieren
+### 2. Aktuelles Programm installieren
 
-1. Lade oben **Windows-Komplett.zip** herunter. Alternativ öffne das Programm-Release und klappe **Assets** auf.
+1. Lade **[AdultClient-0.3.13-beta.1-Windows.zip](https://github.com/Emberhost92/AdultClient/releases/download/v0.3.13-beta.1/AdultClient-0.3.13-beta.1-Windows.zip)** herunter (43,5 MB).
 2. Klicke im Windows-Explorer mit der rechten Maustaste auf die ZIP-Datei und wähle **Alle extrahieren…**.
-3. Öffne den vollständig entpackten Programmordner.
-4. Doppelklicke auf **`AdultClient.exe`**.
-5. Warte beim ersten Start, bis die Modelldaten geprüft und entpackt sind. Danach öffnet sich die Oberfläche automatisch im Standardbrowser.
+3. Öffne den vollständig entpackten Programmordner und starte **`AdultClient.exe`** per Doppelklick.
+4. Die Oberfläche öffnet sich im Standardbrowser. Links im Menü kannst du über **Deutsch / English** die Sprache wechseln.
 
-Es gibt keinen zusätzlichen Installationsassistenten. Starte die EXE **nicht direkt aus der ZIP-Datei**. Behalte die Unterordner neben der EXE bei; die EXE allein reicht nicht aus. Verwende einen beschreibbaren Ordner statt `C:\Programme`.
+Starte die EXE **nicht direkt aus der ZIP-Datei**. Behalte alle mitgelieferten Unterordner neben der EXE bei; die EXE allein reicht nicht aus. Verwende einen beschreibbaren Ordner statt `C:\Programme`. Python und Kodi müssen nicht separat installiert werden.
 
-**Für diese Variante musst du das separate Modelldatenpaket nicht zusätzlich herunterladen.**
+**Das aktuelle Programm-ZIP enthält keine Modelldaten.** Diese lädst du im nächsten Schritt separat. Ältere Komplettpakete sind nicht mehr der empfohlene Einstieg.
 
-### 3. Alternative: Erst das Programm, dann die Modelldaten
+### 3. Empfohlen: Modelldaten direkt im Programm herunterladen
 
-Diese Variante ist praktisch, wenn du zunächst nur das kleine Programm herunterladen möchtest.
+1. Öffne **Einstellungen → Updates & Modellbilder**.
+2. Klicke auf **Nach Updates suchen**.
+3. Klicke im Bereich **Modelldaten** auf **Modelldaten herunterladen**. Das veröffentlichte Paket hat den Stand **22.10.2026** und ist rund **679 MB** groß.
+4. Warte, bis Download und Prüfung abgeschlossen sind.
+5. Klicke auf **Modelldaten übernehmen und neu starten**. Alternativ wird das vorbereitete Paket beim nächsten normalen Programmstart übernommen.
 
-1. Lade **Windows.zip** herunter und entpacke die gesamte ZIP-Datei mit **Alle extrahieren…**.
-2. Starte `AdultClient.exe`.
-3. Öffne **Einstellungen → Updates & Modellbilder**.
-4. Klicke auf **Nach Updates suchen**.
-5. Klicke im Bereich **Modelldaten** auf **Modelldaten herunterladen** und warte, bis das Paket heruntergeladen und geprüft ist.
-6. Klicke auf **Modelldaten übernehmen und neu starten**. Alternativ wird das vorbereitete Datenpaket beim nächsten normalen Programmstart übernommen.
-
-Das Programm lädt dabei die passende Datendatei und ihre Prüfinformationen selbst. Du musst die beiden Daten-Dateien nicht von Hand zusammensuchen. Vor dem Import ist noch kein mitgelieferter Modellbestand installiert.
+Das Programm lädt die passende Datendatei und ihre Prüfinformationen selbst. Du musst die beiden Daten-Dateien nicht von Hand zusammensuchen. Der Quellkatalog enthält **135.188 Einträge**; außerdem sind **299.834 Szenendatensätze** und **690.852 Bildverweise** gespeichert. Das sind Datenbankeinträge, keine Zählung eindeutiger Personen oder bereits heruntergeladener Bilder. Die entpackte Datenbank benötigt etwa **2,83 GB**, zuzüglich Platz für Update-Vorbereitung und Sicherungen.
 
 ### 4. Alternative: Programm und Modelldaten von Hand zusammenstellen
 
@@ -527,7 +518,7 @@ AdultClient/
 - Eigene Einstellungen, API-Schlüssel, Cookies, Notizen, Favoriten, Verlauf und Downloads bleiben erhalten. Ein Programmupdate verwendet weiterhin deinen bisherigen `userdata`-Ordner.
 - Ein GitHub-Konto ist für öffentliche Downloads und die Updatefunktion nicht erforderlich.
 
-**Hinweis zur GitHub-Seite:** Programm- und Daten-Releases können unabhängig voneinander erscheinen. Ein als „Latest“ markiertes Release kann deshalb nur Modelldaten enthalten. Für die Erstinstallation wähle ausdrücklich das Programm-Release und die passende **Windows.zip** oder **Windows-Komplett.zip**. **Code → Download ZIP**, **Source code** und **Source.zip** sind Quellcode-Downloads und nicht das fertige Windows-Programm.
+**Hinweis zur GitHub-Seite:** Programm- und Daten-Releases können unabhängig voneinander erscheinen. Ein als „Latest“ markiertes Release kann deshalb nur Modelldaten enthalten. Für die Erstinstallation wähle ausdrücklich das Programm-Release und die aktuelle **Windows.zip**. **Code → Download ZIP**, **Source code** und **Source.zip** sind Quellcode-Downloads und nicht das fertige Windows-Programm.
 
 ### 6. Sprache, Bilder und eigene Zugänge
 
