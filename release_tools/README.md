@@ -166,9 +166,11 @@ persönlichen Daten bleiben außerhalb der Datei. AdultClient prüft die Datei
 vor dem Verbinden und speichert die Verbindung danach unter dem Windows-Konto.
 
 Der erste Abgleich einer großen Modeldatenbank dauert länger. Danach werden
-Änderungen inkrementell übertragen. Unter **Weitere Optionen** kannst du den
-Abgleich anstoßen, pausieren oder fortsetzen. Der letzte Abgleich steht direkt
-in der Ansicht.
+Änderungen inkrementell übertragen. Die Ansicht zeigt beim Herunterladen,
+Übernehmen und Hochladen den Fortschritt aus tatsächlich bearbeiteten Daten.
+Zeitpunkt und Umfang der letzten Datenübertragung stehen darunter.
+**Jetzt abgleichen** stößt einen Lauf an. Unter **Weitere Optionen** kannst du
+ihn pausieren oder fortsetzen. „Aktuell“ erscheint nach erfolgreichem Abschluss.
 Browserdaten warten während laufender Videos auf eine Wiedergabepause und werden
 dann ohne Neuladen laufender Player übernommen. Der Browser muss dafür geöffnet
 sein. Gleichzeitige widersprüchliche Änderungen werden unter **Konflikte ansehen**

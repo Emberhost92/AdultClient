@@ -1,6 +1,7 @@
 import base64
 import ast
 import copy
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import sqlite3
@@ -146,6 +147,76 @@ class SyncTests(unittest.TestCase):
             self.assertFalse(b.configured())
             self.assertTrue(b.command({'op': 'connect', 'token': 'synthetic-new-github-token',
                                        'setup': a.command({'op': 'setup-file'})['setup']})['connected'])
+
+    def test_progress_reports_download_apply_and_upload_with_worker_lock_held(self):
+        a, b = self.client('first'), self.client('second')
+        data = {f'preference{i}': i for i in range(8)}
+        self.write(a, 'settings.json', data)
+        up, down, commits, imports = [], [], [], []
+
+        with ThreadPoolExecutor(max_workers=1) as readers:
+            class UploadObserver(Transport):
+                def put_blob(self, raw):
+                    status = readers.submit(a.status).result(timeout=3)
+                    if status['activity']['kind'] == 'upload':
+                        up.append((status['activity'], len(raw)))
+                    return super().put_blob(raw)
+
+                def commit(self, parent, tree, manifest, parts):
+                    commits.append(readers.submit(a.status).result(timeout=3)['activity'])
+                    return super().commit(parent, tree, manifest, parts)
+
+            class DownloadObserver(Transport):
+                def blob(self, sha):
+                    if sha != self.remote.manifest:
+                        down.append(readers.submit(b.status).result(timeout=3)['activity'])
+                    return super().blob(sha)
+
+            a.transport_factory = lambda token: UploadObserver(self.remote)
+            a.run()
+            self.assertGreater(len(up), 1)
+            self.assertEqual(up[0][0]['completed'], 0)
+            self.assertGreater(up[1][0]['bytes'], 0)
+            self.assertEqual(commits[0]['kind'], 'commit')
+            self.assertIsNone(commits[0]['total'])
+            self.assertEqual(a.status()['lastTransfer']['uploaded'], sum(size for _, size in up))
+
+            def observed_change(name, changes):
+                if name == 'settings.json':
+                    imports.append(readers.submit(b.status).result(timeout=3)['activity'])
+
+            b.sources.changed = observed_change
+            b.transport_factory = lambda token: DownloadObserver(self.remote)
+            b.run()
+
+        self.assertEqual([status['completed'] for status in down], list(range(len(down))))
+        self.assertTrue(all(status['kind'] == 'download' and status['total'] == len(down) for status in down))
+        self.assertGreater(down[1]['bytes'], 0)
+        self.assertEqual(imports[0]['kind'], 'apply')
+        self.assertGreaterEqual(imports[0]['total'], len(data))
+        self.assertEqual(self.read(b, 'settings.json'), data)
+        self.assertIsNone(b.status()['activity'])
+        last_transfer = b.status()['lastTransfer']
+        self.assertGreater(last_transfer['downloaded'], 0)
+        b.sources.changed = lambda name, changes: None
+        b.transport_factory = lambda token: Transport(self.remote)
+        b.run()
+        self.assertEqual(b.status()['lastTransfer'], last_transfer)
+
+    def test_failed_worker_stops_progress_and_keeps_last_success(self):
+        a = self.client('first')
+        self.write(a, 'settings.json', {'one': 1})
+        a.run()
+        last = a.status()['lastSuccess']
+        self.write(a, 'settings.json', {'one': 2})
+        self.remote.fail_commit = True
+        with mock.patch.object(a.wake, 'wait', side_effect=lambda seconds: a.stop_event.set()):
+            a.worker()
+        status = a.status()
+        self.assertEqual(status['phase'], 'Warten auf erneuten Versuch')
+        self.assertTrue(status['error'])
+        self.assertIsNone(status['activity'])
+        self.assertEqual(status['lastSuccess'], last)
 
     def test_database_changes_are_incremental_and_preserve_json(self):
         a, b = self.client('a'), self.client('b')

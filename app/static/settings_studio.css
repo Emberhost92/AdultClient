@@ -334,6 +334,20 @@ body.ds-high-contrast #ds-wall {
 .ac-sync [role="alert"]:empty {
   display: none;
 }
+.ac-sync .ac-sync-meter {
+  width: min(100%, 560px);
+  margin-block: 8px 14px;
+}
+.ac-sync-meter progress {
+  width: 100%;
+  height: 12px;
+  accent-color: var(--accent);
+}
+.ac-sync-meter p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
 .ds-original-block {
   min-width: 0;
 }

@@ -12,7 +12,7 @@
   const request = async body => {
     const response = await fetch('/api/github-sync', body ? {
       method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
-    } : {});
+    } : {signal:AbortSignal.timeout(8000)});
     const value = await response.json();
     if (!value.ok) throw Error(value.error || 'Abgleich nicht erreichbar.');
     return value;
@@ -211,6 +211,15 @@
     section.className='ds-section ac-sync';
     const status=element('p','Verbindung wird geprüft …');
     status.setAttribute('role','status');
+    const meter=element('div');
+    meter.className='ac-sync-meter';
+    meter.hidden=true;
+    const bar=element('progress');
+    bar.setAttribute('aria-label','Fortschritt der Synchronisierung');
+    const progressText=element('p');
+    meter.append(bar,progressText);
+    const lastCheck=element('p');
+    const lastTransfer=element('p');
     const error=element('p');
     error.setAttribute('role','alert');
     const connected=element('div');
@@ -248,16 +257,67 @@
     form.append(element('p','Wähle auf GitHub nur „AdultClient-Daten“ aus und füge den erstellten Zugang hier ein.'),tokenLink,token,submit,manualKey);
     manual.append(element('summary','GitHub-Zugang eingeben'),form);
 
-    let state, editing=false, connecting=false, actionError='';
+    let state, editing=false, connecting=false, actionError='', requestedAt=0, refreshSequence=0;
+    const locale=()=>root.AppI18n?.locale();
+    const translate=text=>root.AppI18n?.t(text)||text;
+    const number=value=>value.toLocaleString(locale(),{maximumFractionDigits:1});
+    function size(bytes) {
+      if(bytes>=1e9)return number(bytes/1e9)+' GB';
+      if(bytes>=1e6)return number(bytes/1e6)+' MB';
+      return number(bytes/1e3)+' KB';
+    }
+    function writeText(node,text) {
+      if((root.AppI18n?.original(node)??node.textContent)!==text)node.textContent=text;
+    }
+    function renderProgress() {
+      const active=state?.connected&&!state.paused&&!state.error ? state.activity : null;
+      if(active || state?.paused || state?.error || (state?.lastSuccess||0)*1000>=requestedAt || Date.now()-requestedAt>12000)requestedAt=0;
+      const waitingForBrowser=state?.connected&&!state.paused&&!state.error&&state.browserPending>0;
+      const browserBusy=!active&&waitingForBrowser&&!playing();
+      let phase=state?.phase||'Verbindung wird geprüft …';
+      if(connecting)phase='Verbindung mit GitHub herstellen';
+      else if(!state?.connected)phase='Dieser PC ist noch nicht verbunden';
+      else if(state.paused)phase='Automatischer Abgleich pausiert';
+      else if(requestedAt&&!active)phase='Abgleich starten';
+      else if(browserBusy)phase='Browserdaten übernehmen';
+      else if(!active&&waitingForBrowser)phase='Browserdaten warten auf eine Wiedergabepause';
+      else if(phase==='Aktuell')phase='Aktuell · Automatischer Abgleich aktiv';
+      const conflicts=state?.conflicts||0;
+      writeText(status,phase+(conflicts?' · '+conflicts+' '+translate(conflicts===1?'Konflikt':'Konflikte'):''));
+
+      meter.hidden=!(connecting||requestedAt||active||browserBusy);
+      const details=[];
+      if(active?.total>0){
+        const unit=active.kind==='download'?'Datenpakete':active.kind==='upload'?'Datenbereiche':'Einträge';
+        bar.max=active.total;
+        bar.value=active.completed;
+        details.push(number(active.completed)+' / '+number(active.total)+' '+translate(unit),state.progress+' %');
+      }else{
+        bar.removeAttribute('value');
+        if(active?.kind==='scan'&&active.completed)details.push(number(active.completed)+' '+translate('Einträge geprüft'));
+      }
+      if(active?.bytes>0)details.push(size(active.bytes)+' '+translate(active.kind==='upload'?'hochgeladen':'heruntergeladen'));
+      writeText(progressText,details.join(' · '));
+      progressText.hidden=!details.length;
+
+      lastCheck.hidden=!state?.lastSuccess;
+      if(state?.lastSuccess)writeText(lastCheck,translate('Letzter erfolgreicher Abgleich')+': '+new Date(state.lastSuccess*1000).toLocaleString(locale()));
+      lastTransfer.hidden=!state?.lastTransfer;
+      if(state?.lastTransfer){
+        const transfer=state.lastTransfer;
+        const summary=[translate('Letzte Datenübertragung')+': '+new Date(transfer.at*1000).toLocaleString(locale())];
+        if(transfer.downloaded)summary.push(size(transfer.downloaded)+' '+translate('heruntergeladen'));
+        if(transfer.uploaded)summary.push(size(transfer.uploaded)+' '+translate('hochgeladen'));
+        writeText(lastTransfer,summary.join(' · '));
+      }
+    }
     async function refresh() {
-      state=await request();
+      const sequence=++refreshSequence;
+      const next=await request();
+      if(sequence!==refreshSequence)return;
+      state=next;
       if(!connecting)enabled=state.connected;
-      const phase=state.paused?'Automatischer Abgleich pausiert':state.phase==='Aktuell'?'Aktuell · Abgleich läuft automatisch':state.phase;
-      status.textContent=(state.connected?phase:'Dieser PC ist noch nicht verbunden')+
-        (state.connected&&!state.paused&&state.phase!=='Aktuell'&&state.progress>0?' · '+state.progress+' %':'')+
-        (state.lastSuccess?' · Letzter Abgleich: '+new Date(state.lastSuccess*1000).toLocaleString():'')+
-        (state.browserPending?' · Browserdaten warten auf eine Wiedergabepause':'')+
-        (state.conflicts?' · '+state.conflicts+' Konflikte':'');
+      renderProgress();
       error.textContent=actionError||state.error||root.AdultClientSync.lastError||'';
       connected.hidden=!state.connected;
       setup.hidden=state.connected&&!editing;
@@ -269,7 +329,7 @@
     async function perform(action) {
       actionError=error.textContent='';
       try { await action(); await refresh(); }
-      catch(failure) { actionError=error.textContent=failure.message; }
+      catch(failure) { requestedAt=0; renderProgress(); actionError=error.textContent=failure.message; }
     }
     function button(label,action) {
       const control=element('button',label);
@@ -284,6 +344,7 @@
     async function connect(useSaved) {
       if(connecting)return;
       connecting=true;
+      renderProgress();
       saved.disabled=submit.disabled=true;
       try {
         const selected=file.files[0];
@@ -330,10 +391,17 @@
     });
     download.classList.add('primary');
     const pause=button('Abgleich pausieren',()=>request({op:'pause',paused:!state?.paused}));
+    const now=button('Jetzt abgleichen',async()=>{
+      if(state?.paused)throw Error('Setze den Abgleich unter „Weitere Optionen“ zuerst fort.');
+      requestedAt=Date.now();
+      renderProgress();
+      await tick();
+      await request({op:'now'});
+    });
     const options=element('details');
     const controls=element('div');
     controls.className='row';
-    controls.append(button('Jetzt abgleichen',async()=>{await tick();await request({op:'now'});}),pause,
+    controls.append(pause,
       button('GitHub-Zugang erneuern',()=>{editing=true;setup.hidden=false;manual.open=true;token.focus();}),
       button('Konflikte ansehen',async()=>{
         const {items}=await request({op:'conflicts'});
@@ -358,12 +426,27 @@
     repository.target='_blank';
     repository.rel='noopener noreferrer';
     options.append(element('summary','Weitere Optionen'),controls,result,repository);
-    connected.append(download,element('p','Nimm die Datei privat mit und wähle sie auf PC 2 unter Einstellungen → Synchronisierung.'),options);
-    section.append(element('h3','Private GitHub-Synchronisierung'),status,error,connected,setup);
+    const actions=element('div');
+    actions.className='row';
+    actions.append(download,now);
+    connected.append(actions,element('p','Nimm die Datei privat mit und wähle sie auf PC 2 unter Einstellungen → Synchronisierung.'),options);
+    section.append(element('h3','Private GitHub-Synchronisierung'),status,meter,lastCheck,lastTransfer,error,connected,setup);
     host.append(section);
     await refresh();
-    const poll=()=>{if(host.isConnected){if(!document.hidden&&!host.hidden)refresh().catch(e=>{error.textContent=e.message;});setTimeout(poll,5000);}};
-    setTimeout(poll,5000);
+    async function poll() {
+      if(!host.isConnected)return;
+      const visible=!document.hidden&&!host.closest('[hidden], .hidden');
+      if(visible){
+        try { await refresh(); }
+        catch {
+          meter.hidden=true;
+          writeText(status,'Abgleichstatus nicht erreichbar');
+          writeText(error,'Der aktuelle Stand konnte nicht gelesen werden.');
+        }
+      }
+      setTimeout(poll,visible&&!meter.hidden?1200:5000);
+    }
+    setTimeout(poll,meter.hidden?5000:1200);
   }
   root.AdultClientSync={mount,tick,lastError:'',encode,decode,localAllowed};
   request().then(s=>{enabled=s.connected;if(enabled)tick();}).catch(()=>{});

@@ -5,7 +5,7 @@ import sys
 import tempfile
 import threading
 from http.server import ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from live_cam_browser_fixture import BrowserFixture
@@ -17,14 +17,37 @@ from star_store import StarStore
 
 def main():
     remote = Remote()
+    gates = {name: threading.Event() for name in ('upload', 'download')}
+    calls = dict.fromkeys(gates, 0)
+    calls_lock = threading.Lock()
+
+    def wait_on_second_packet(direction):
+        with calls_lock:
+            calls[direction] += 1
+            hold = calls[direction] == 2
+        if hold:
+            gates[direction].wait(timeout=20)
+
+    class TestTransport(Transport):
+        def put_blob(self, raw):
+            wait_on_second_packet('upload')
+            return super().put_blob(raw)
+
+        def blob(self, sha):
+            if sha != remote.manifest:
+                wait_on_second_packet('download')
+            return super().blob(sha)
+
     github_sync.saved_github_access = lambda: 'synthetic-github-login-on-this-pc'
     with tempfile.TemporaryDirectory(prefix='adultclient-sync-browser-') as folder:
         servers = []
         for index in range(2):
             profile = Path(folder) / str(index)
             profile.mkdir()
+            if index == 0:
+                (profile / 'settings.json').write_text(json.dumps({f'fixture{i}': i for i in range(8)}))
             store = StarStore(profile); store.load(); store.db.close()
-            sync = Sync(profile, transport=lambda token: Transport(remote))
+            sync = Sync(profile, transport=lambda token: TestTransport(remote))
             class Fixture(BrowserFixture):
                 synchronizer = sync
 
@@ -35,7 +58,11 @@ def main():
                         super().do_GET()
 
                 def do_POST(self):
-                    if urlsplit(self.path).path == '/api/github-sync':
+                    url = urlsplit(self.path)
+                    if url.path == '/__test__/continue-sync':
+                        gates[parse_qs(url.query)['direction'][0]].set()
+                        self._send(200, '{"ok":true}', 'application/json', -1)
+                    elif url.path == '/api/github-sync':
                         raw = self.rfile.read(int(self.headers['Content-Length']))
                         try:
                             value = self.synchronizer.command(json.loads(raw))
@@ -54,6 +81,8 @@ def main():
         except KeyboardInterrupt:
             pass
         finally:
+            for gate in gates.values():
+                gate.set()
             for server, sync in servers:
                 sync.close(); server.shutdown(); server.server_close()
 

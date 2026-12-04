@@ -328,6 +328,10 @@ class Changes:
             table, encoded = key[len(prefix):].split('/', 1)
             yield table, encoded
 
+    def source_count(self):
+        return sum(self.state.db.execute('SELECT count(*) FROM pending WHERE key>=? AND key<?',
+                   (prefix, prefix+'\uffff')).fetchone()[0] for prefix in ('file/', 'secret/', 'asset/', 'db/'))
+
 
 class Sync:
     def __init__(self, profile, lock_for=None, changed=None, before=None, transport=None):
@@ -339,7 +343,8 @@ class Sync:
         self.transport_factory = transport or GitHub
         self.stop_event, self.wake = threading.Event(), threading.Event()
         self.run_lock = threading.Lock()
-        self.phase, self.error, self.progress = 'Bereit', '', 0
+        self.error = ''
+        self.set_stage('Bereit')
         self.active_until = 0
         self.last_browser = 0
         self.thread = None
@@ -347,6 +352,29 @@ class Sync:
         self.paused = self.state.meta('paused', False)
         self.cached_status = {}
         self.background_mode = False
+
+    def set_stage(self, phase, kind=None, total=None):
+        # Replace the snapshot so status reads stay coherent even during a long import.
+        activity = dict(kind=kind, completed=0, total=total, bytes=0) if kind else None
+        self.progress_state = {'phase': phase, 'progress': 100 if phase == 'Aktuell' else 0, 'activity': activity}
+
+    def advance(self, completed=None, transferred=0):
+        snapshot = self.progress_state
+        update = dict(snapshot['activity'])
+        if completed is not None:
+            update['completed'] = completed
+        update['bytes'] += transferred
+        percent = update['completed'] * 100 // update['total'] if update['total'] else 0
+        self.progress_state = {**snapshot, 'progress': percent, 'activity': update}
+
+    def apply_pending(self):
+        changes = Changes(self.state)
+        total = changes.source_count()
+        if total:
+            self.set_stage('Daten auf diesem PC übernehmen', 'apply', total)
+            self.sources.apply(changes, progress=self.advance)
+        else:
+            self.sources.apply(changes)
 
     def throttle(self):
         if self.stop_event.is_set() or self.paused:
@@ -369,6 +397,7 @@ class Sync:
         if self.state.lock.acquire(False):
             try:
                 details = {'lastSuccess': self.state.meta('lastSuccess'),
+                           'lastTransfer': self.state.meta('lastTransfer'),
                            'conflicts': self.state.db.execute('SELECT count(*) FROM conflicts').fetchone()[0],
                            'browserPending': self.state.db.execute("SELECT count(*) FROM pending WHERE key LIKE 'browser/%' OR key LIKE 'local/%'").fetchone()[0],
                            'device': self.state.meta('device')}
@@ -376,7 +405,7 @@ class Sync:
             finally:
                 self.state.lock.release()
         return {'ok': True, 'connected': self.configured(), 'paused': self.paused,
-                'phase': self.phase, 'error': self.error, 'progress': self.progress,
+                **self.progress_state, 'error': self.error,
                 'repository': REPO, 'browserSeen': self.last_browser, **details}
 
     def setup_file(self):
@@ -440,7 +469,7 @@ class Sync:
                     failures = 0
             except Exception as error:
                 self.error = str(error) if isinstance(error, SyncError) else 'Abgleich fehlgeschlagen. Der letzte bestätigte Stand bleibt erhalten.'
-                self.phase = 'Warten auf erneuten Versuch'
+                self.set_stage('Warten auf erneuten Versuch')
                 failures += 1
             self.wake.wait(min(900, 60 * 2 ** min(failures, 4)))
             self.wake.clear()
@@ -474,7 +503,7 @@ class Sync:
     def restore_pending(self):
         if not self.state.meta('import-active'):
             return
-        self.phase = 'Unterbrochenen Import wiederherstellen'
+        self.set_stage('Unterbrochenen Import wiederherstellen', 'restore')
         for key, old, base in self.state.db.execute('SELECT key,old,base FROM undo'):
             if old is None:
                 self.state.db.execute('DELETE FROM entries WHERE key=?', (key,))
@@ -531,17 +560,18 @@ class Sync:
             self.run_lock.release()
 
     def _run(self):
-        self.error, self.progress = '', 0
+        self.error = ''
+        self.set_stage('Verbindung zu GitHub prüfen', 'check')
         credentials = self.vault.get('connection')
         transport = self.transport_factory(credentials['token'])
         transport.verify(credentials.get('repo_id'))
         self.state.backup = self.state.root / 'backups' / (time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:8])
         self.restore_pending()
+        self.set_stage('Lokale Daten prüfen', 'scan')
         self.before()
         decisions = list(self.state.db.execute("SELECT key,old,value FROM pending WHERE key NOT LIKE 'browser/%' AND key NOT LIKE 'local/%'"))
-        self.phase = 'Lokale Änderungen erfassen'
         self.sources.collect_files()
-        self.sources.collect_databases()
+        self.sources.collect_databases(progress=self.advance)
         if decisions:
             self.state.db.execute('DELETE FROM undo')
             for key, old, selected in decisions:
@@ -562,12 +592,13 @@ class Sync:
             self.state.set_meta('sources-applying', True)
             self.state.set_meta('import-backup', str(self.state.backup))
             self.state.flush()
-            self.sources.apply(Changes(self.state))
+            self.apply_pending()
             self.state.set_meta('import-active', False)
             self.state.set_meta('sources-applying', False)
             self.state.db.execute('DELETE FROM undo')
             self.state.db.execute("DELETE FROM pending WHERE key NOT LIKE 'browser/%' AND key NOT LIKE 'local/%'")
         self.state.flush()
+        self.set_stage('Datenstand auf GitHub prüfen', 'check')
         parent, tree, remote_sha = transport.head()
         remote = self.unpack(transport.blob(remote_sha), 'manifest') if remote_sha else {'format': 1, 'parts': {}}
         if remote.get('format') not in (1, 2) or not isinstance(remote.get('parts'), dict):
@@ -582,15 +613,23 @@ class Sync:
         self.state.set_meta('sources-applying', False)
         self.state.set_meta('import-active', True)
         self.state.flush()
-        self.phase = 'Entfernte Änderungen zusammenführen'
+        download_parts = []
         for part, shas in remote['parts'].items():
             if len(part) != 2 or any(c not in '0123456789abcdef' for c in part) or not isinstance(shas, list):
                 raise SyncError('Ungültiges Manifest.')
-            if known.get(part) == shas:
-                continue
+            if known.get(part) != shas and shas:
+                download_parts.append((part, shas))
+        downloaded = 0
+        completed = 0
+        if download_parts:
+            self.set_stage('Daten von GitHub herunterladen', 'download', sum(len(shas) for _, shas in download_parts))
+        for part, shas in download_parts:
             for sha in shas:
                 self.throttle()
-                documents = self.unpack(transport.blob(sha), 'part:' + part)
+                packet = transport.blob(sha)
+                downloaded += len(packet)
+                self.advance(transferred=len(packet))
+                documents = self.unpack(packet, 'part:' + part)
                 if not isinstance(documents, dict):
                     raise SyncError('Ungültiger Datenteil.')
                 for key, incoming in documents.items():
@@ -640,6 +679,8 @@ class Sync:
                     self.state.set(key, value)
                     # Baseline tracks the remote fact, even for an unresolved conflict.
                     self.state.db.execute('UPDATE entries SET base=? WHERE key=?', (self.state.pack(incoming, private=not key.startswith('db/')), key))
+                completed += 1
+                self.advance(completed)
             self.state.flush()
         if remote.get('format') == 1:
             for site in set(legacy_base) | set(legacy_remote):
@@ -669,7 +710,7 @@ class Sync:
         self.state.set_meta('sources-applying', True)
         self.state.flush()
         try:
-            self.sources.apply(Changes(self.state))
+            self.apply_pending()
         except Exception:
             self.restore_pending()
             raise
@@ -677,10 +718,12 @@ class Sync:
         self.state.db.execute("DELETE FROM pending WHERE key NOT LIKE 'browser/%' AND key NOT LIKE 'local/%'")
         self.state.db.execute('DELETE FROM undo')
         self.state.flush()
-        self.phase = 'Änderungen verschlüsselt übertragen'
         parts = dict(remote['parts'])
         uploaded = []
+        sent = 0
         dirty_parts = [r[0] for r in self.state.db.execute('SELECT DISTINCT part FROM entries WHERE dirty=1')]
+        if dirty_parts:
+            self.set_stage('Änderungen zu GitHub hochladen', 'upload', len(dirty_parts))
         for index, part in enumerate(dirty_parts):
             documents, size, shas = {}, 0, []
             for key, raw in self.state.db.execute('SELECT key,value FROM entries WHERE part=? ORDER BY key', (part,)):
@@ -697,16 +740,21 @@ class Sync:
                 shas.append(self.upload_packet(transport, documents, part))
             parts[part] = shas
             uploaded.extend(shas)
-            self.progress = int((index + 1) * 100 / max(1, len(dirty_parts)))
+            self.advance(index + 1)
         if dirty_parts:
+            sent = self.progress_state['activity']['bytes']
+            self.set_stage('Datenstand auf GitHub bestätigen', 'commit')
             counts = dict(self.state.db.execute("SELECT substr(key,1,instr(key,'/')-1),count(*) FROM entries GROUP BY 1"))
             manifest = {'format': 2, 'minimum_program': '0.3.14-beta.2', 'parts': parts, 'counts': counts, 'device': self.state.meta('device'), 'updated': time.time()}
             transport.commit(parent, tree, self.packet(manifest, 'manifest'), uploaded)
         self.state.db.execute('UPDATE entries SET base=value,dirty=0 WHERE dirty=1')
         self.state.set_meta('remote-parts', parts)
-        self.state.set_meta('lastSuccess', time.time())
+        now = time.time()
+        if downloaded or sent:
+            self.state.set_meta('lastTransfer', {'at': now, 'downloaded': downloaded, 'uploaded': sent})
+        self.state.set_meta('lastSuccess', now)
         self.state.flush()
-        self.phase, self.progress = 'Aktuell', 100
+        self.set_stage('Aktuell')
 
     def upload_packet(self, transport, documents, part):
         digest = hashlib.sha256(canonical(documents)).hexdigest()
@@ -714,7 +762,9 @@ class Sync:
         sha = self.state.meta(cache_key)
         if not sha:
             self.throttle()
-            sha = transport.put_blob(self.packet(documents, 'part:' + part))
+            packet = self.packet(documents, 'part:' + part)
+            sha = transport.put_blob(packet)
+            self.advance(transferred=len(packet))
             self.state.set_meta(cache_key, sha)
             self.state.flush()
         return sha

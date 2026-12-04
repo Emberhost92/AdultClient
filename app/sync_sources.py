@@ -270,7 +270,8 @@ class ProfileSources:
                 raise ValueError('Unbekannte Datenbankkodierung.')
         return values
 
-    def collect_databases(self):
+    def collect_databases(self, progress=None):
+        checked = 0
         for filename in TABLES:
             db = self.prepare_db(filename)
             if db is None:
@@ -290,8 +291,11 @@ class ProfileSources:
                             self.state.set(self.document_key(filename, table, ident), self.encode_row(cols, row))
                             count += 1
                             if count % 200 == 0:
+                                if progress:
+                                    progress(checked + count)
                                 self.state.flush()
                                 self.throttle()
+                        checked += count
                 else:
                     changes = db.execute('SELECT DISTINCT tab,ident FROM ac_sync_changes WHERE seq>? AND seq<=?', (cursor, high))
                     for table, raw in changes:
@@ -304,6 +308,11 @@ class ProfileSources:
                         if table == 'cache' and ident[0] == 'http':
                             continue
                         self.state.set(self.document_key(filename, table, ident), self.encode_row(cols, row) if row else None)
+                        checked += 1
+                        if progress and checked % 200 == 0:
+                            progress(checked)
+                if progress:
+                    progress(checked)
                 db.rollback()
                 self.state.set_meta(cursor_key, high)
                 self.state.flush()
@@ -319,9 +328,17 @@ class ProfileSources:
         if current != self.meta('stamp:' + rel):
             raise ValueError('Dieser lokale Bereich wurde während des Abgleichs geändert. Er wird neu eingelesen.')
 
-    def apply(self, changes, validate=True):
+    def apply(self, changes, validate=True, progress=None):
         """Called with the global import guard; each source has a rollback backup."""
         files, secrets, databases = {}, {}, {}
+        completed = 0
+
+        def finish(count):
+            nonlocal completed
+            completed += count
+            if progress:
+                progress(completed)
+
         iterator = changes.items_light() if hasattr(changes, "items_light") else changes.items()
         for key, value in iterator:
             kind, rest = key.split('/', 1)
@@ -329,12 +346,12 @@ class ProfileSources:
                 name = rest.split('/', 1)[0]
                 if name not in JSON_FILES:
                     raise ValueError('Unbekannter Profilbereich.')
-                files[name] = True
+                files[name] = files.get(name, 0) + 1
             elif kind == 'secret':
                 name = rest.split('/', 1)[0]
                 if name not in ('account_credentials.json', 'star_source_credentials.json'):
                     raise ValueError('Unbekannter Zugangsspeicher.')
-                secrets[name] = True
+                secrets[name] = secrets.get(name, 0) + 1
             elif kind == 'db':
                 filename, table, encoded = rest.split('/', 2)
                 if filename not in TABLES or table not in TABLES[filename]:
@@ -368,6 +385,7 @@ class ProfileSources:
                         raw = base64.b64decode(value['data'], validate=True)
                     atomic(path, raw)
                 self.state.set_meta('stamp:' + rel, None)
+                finish(1)
         for name in files:
             with self.lock_for(name):
                 path = self.profile / name
@@ -394,6 +412,7 @@ class ProfileSources:
                 atomic(path, canonical(result))
                 self.changed(name, changes)
                 self.state.set_meta('stamp:' + name, None)
+                finish(files[name])
         for name in secrets:
             if validate:
                 self.check_unchanged(name)
@@ -401,6 +420,7 @@ class ProfileSources:
             prefix = 'secret/' + name + '/'
             Vault(self.profile, name).write({unquote(k[len(prefix):]): v for k, v in self.state.values(prefix) if v is not None})
             self.state.set_meta('stamp:' + name, None)
+            finish(secrets[name])
         for filename, rows in databases.items():
             with self.lock_for(filename):
                 db = self.prepare_db(filename, create=True)
@@ -411,10 +431,13 @@ class ProfileSources:
                     if validate and self.meta('db-cursor:' + filename) not in (None, high):
                         raise ValueError('Die lokale Datenbank wurde während des Abgleichs geändert und wird neu eingelesen.')
                     self.state.backup_database(filename, db)
+                    count = 0
                     with db:
                         selected = changes.database_rows(filename) if rows is None else iter(rows)
-                        for index, (table, encoded) in enumerate(selected):
-                            if index % 200 == 0:
+                        for count, (table, encoded) in enumerate(selected, 1):
+                            if (count - 1) % 200 == 0:
+                                if progress:
+                                    progress(completed + count - 1)
                                 self.throttle()
                             value = self.state.get('db/' + filename + '/' + table + '/' + encoded)
                             cols, pk = self.schemas[filename][table]
@@ -430,5 +453,6 @@ class ProfileSources:
                                            ') DO UPDATE SET ' + ','.join(qi(c) + '=excluded.' + qi(c) for c in cols), [data[c] for c in cols])
                     self.state.set_meta('db-cursor:' + filename, db.execute('SELECT coalesce(max(seq),0) FROM ac_sync_changes').fetchone()[0])
                     self.changed(filename, changes.database_rows(filename) if rows is None else rows)
+                    finish(count)
                 finally:
                     db.close()

@@ -19,6 +19,15 @@ async function main(){
     await p.getByRole('tab',{name:'Synchronisierung',exact:true}).click();
     await p.locator('#ds-panel-sync').getByRole('heading',{name:'Private GitHub-Synchronisierung'}).waitFor();
   }
+  async function checkProgress(page, panel, direction, phase){
+    await panel.getByText(phase,{exact:true}).waitFor({timeout:15000});
+    const meter=panel.getByRole('progressbar',{name:'Fortschritt der Synchronisierung'});
+    await meter.waitFor({timeout:5000});
+    const [current,total]=await Promise.all([meter.getAttribute('value'),meter.getAttribute('max')]);
+    assert(Number(current)>0 && Number(current)<Number(total),'data transfer must show real partial progress');
+    const response=await fetch(new URL('/__test__/continue-sync?direction='+direction,page.url()),{method:'POST'});
+    assert(response.ok);
+  }
   try{
     await mount(a,20808);await mount(b,20809);
     await a.evaluate(()=>localStorage.setItem('ah-ui-language','en'));
@@ -33,6 +42,7 @@ async function main(){
     await root.getByText('GitHub-Zugang eingeben',{exact:true}).click();
     await root.getByLabel('GitHub-Zugangsschlüssel',{exact:true}).fill('synthetic-github-token');
     await root.getByRole('button',{name:'Mit diesem GitHub-Zugang verbinden',exact:true}).click();
+    await checkProgress(a,root,'upload','Änderungen zu GitHub hochladen');
     await waitStatus(a,r=>r.connected&&!r.error);
     await a.evaluate(()=>AdultClientSync.tick());
     await a.evaluate(()=>fetch('/api/github-sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'now'})}));
@@ -48,6 +58,7 @@ async function main(){
     const target=b.locator('#ds-panel-sync');
     await target.getByLabel('Einrichtungsdatei auswählen',{exact:true}).setInputFiles({name:downloaded.suggestedFilename(),mimeType:'application/json',buffer:file});
     await target.getByRole('button',{name:'Gespeicherten GitHub-Zugang verwenden',exact:true}).click();
+    await checkProgress(b,target,'download','Daten von GitHub herunterladen');
     await waitStatus(b,r=>!!r.lastSuccess);
     await b.evaluate(()=>AdultClientSync.tick());
     await b.waitForFunction(()=>localStorage.getItem('ah-ui-language')==='en');
@@ -58,6 +69,8 @@ async function main(){
       const result={image:await images[0]?.blob.text(),videoParts:videos.length,videoUnavailable:entry.localUnavailable};store.close();return result;
     });
     assert.equal(media.image,'IMAGE-SENTINEL');assert.equal(media.videoParts,0);assert(media.videoUnavailable);
+    await target.getByRole('progressbar').waitFor({state:'hidden',timeout:12000});
+    await target.getByText(/^(Letzte Datenübertragung|Last data transfer):/).waitFor();
 
     await b.reload({waitUntil:'domcontentloaded'});
     assert.equal(await b.evaluate(()=>localStorage.getItem('ah-ui-language')),'en');
@@ -72,7 +85,7 @@ async function main(){
     await target.getByRole('button',{name:'Resume sync',exact:true}).click();
     await waitStatus(b,r=>!r.paused);
     assert.equal(errors.length,0,errors.join('\n'));
-    console.log('PASS: downloaded setup file on PC 1, imported with saved GitHub access on PC 2, browser data, restart, pause, images and video metadata.');
+    console.log('PASS: actual upload and download meters, last transfer, two-PC setup, browser data, restart, pause, images and video metadata.');
   }catch(e){for(const p of [a,b])console.log(await p.evaluate(async()=>({bridgeError:AdultClientSync.lastError,language:localStorage.getItem('ah-ui-language'),panel:document.querySelector('#ds-panel-sync')?.innerText.slice(0,1200),status:await(await fetch('/api/github-sync')).json()})));throw e;}finally{await first.close();await second.close();await browser.close();fixture.kill();}
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});
