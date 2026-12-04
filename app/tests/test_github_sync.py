@@ -1,6 +1,8 @@
 import base64
 import ast
 import copy
+from contextlib import closing
+import hashlib
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
@@ -474,6 +476,112 @@ class SyncTests(unittest.TestCase):
         item = b.command({'op': 'downloads'})['items'][0]
         self.assertEqual(item['title'], 'Saved video')
         self.assertNotIn('PRIVATE', json.dumps(item))
+
+    def test_recover_large_legacy_download_journal_even_when_github_is_unavailable(self):
+        b = self.client('receiver')
+        self.write(b, 'web_ui.json', {'groups': [{'id': '12345678', 'name': 'Existing group'}]})
+        b.sources.collect_files()
+        key = 'file/web_ui.json/groups'
+        old = b.state.db.execute('SELECT value FROM entries WHERE key=?', (key,)).fetchone()[0]
+        b.state.db.execute('UPDATE entries SET base=value,dirty=0 WHERE key=?', (key,))
+        b.state.db.execute('INSERT INTO undo VALUES(?,?,?)', (key, old, old))
+        b.state.set(key, [])
+        # An interrupted beta.4 download saved many new records in entries and undo
+        # but had not applied any profile files yet.
+        large = [(f'db/star_data.sqlite3/records/{i:06}', b.state.pack({'synthetic': i}, private=False), '00') for i in range(16500)]
+        b.state.db.executemany('INSERT INTO entries(key,value,part) VALUES(?,?,?)', large)
+        b.state.db.executemany('INSERT INTO undo(key) VALUES(?)', ((row[0],) for row in large))
+        b.state.set_meta('import-active', True)
+        b.state.set_meta('sources-applying', False)
+        b.state.flush()
+        self.remote.private = False
+        with mock.patch.object(b.state, 'unpack', side_effect=AssertionError('recovery must reuse original blobs')):
+            with self.assertRaisesRegex(SyncError, 'nicht privat'):
+                b.run()
+        self.assertFalse(b.state.meta('import-active'))
+        self.assertEqual(list(b.state.keys('db/')), [])
+        self.assertEqual(b.state.get(key), self.read(b, 'web_ui.json')['groups'])
+        self.assertEqual(b.state.db.execute('SELECT dirty FROM entries WHERE key=?', (key,)).fetchone(), (0,))
+
+    def test_interrupted_apply_rolls_back_committed_rows_but_preserves_new_local_edits(self):
+        b = self.client('receiver')
+        database = b.profile / 'star_data.sqlite3'
+        with closing(sqlite3.connect(database)) as db, db:
+            db.executemany("INSERT INTO records VALUES('profiles',?,?)", [('one', '"before one"'), ('two', '"before two"')])
+        b.sources.collect_databases()
+        b.begin_import()
+        for identity in ('one', 'two'):
+            key = b.sources.document_key('star_data.sqlite3', 'records', ['profiles', identity])
+            pending = b.sources.encode_row(['bucket', 'key', 'payload'], ['profiles', identity, '"imported"'])
+            b.receive_document(key, pending)
+        b.state.set_meta('sources-applying', True)
+        b.state.flush()
+        # Simulate the SQLite commit before the end of the interrupted import.
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute("UPDATE records SET payload='\"imported\"' WHERE bucket='profiles'")
+            db.execute("UPDATE records SET payload='\"new user edit\"' WHERE key='two'")
+        b.paused = True
+        b.restore_pending()
+        self.assertFalse(b.state.meta('import-active'))
+        with closing(sqlite3.connect(database)) as db:
+            values = dict(db.execute("SELECT key,payload FROM records WHERE bucket='profiles'"))
+        self.assertEqual(values['one'], '"before one"')
+        self.assertEqual(values['two'], '"new user edit"')
+
+    def test_first_restore_exposes_favorites_and_both_sessions_even_if_bulk_download_fails(self):
+        a, b = self.client('sender'), self.client('receiver')
+        groups = [{'id': '12345678', 'name': 'Synthetic group', 'items': []}]
+        sessions = {site: {'user': site + '-synthetic', 'at': 1, 'cookies': [{'name': 'session', 'value': site + '-test'}]}
+                    for site in ('chaturbate', 'stripchat')}
+        self.write(a, 'web_ui.json', {'groups': groups, 'favorites': ['synthetic']})
+        self.write(a, 'cam_sessions.json', sessions)
+        self.write(a, 'playback_history.json', [{'id': 1}])
+        a.run()
+        before = self.remote.revision
+        test = self
+
+        class BulkUnavailable(Transport):
+            def blob(self, sha):
+                if sha != self.remote.manifest:
+                    test.assertTrue(b.status()['personalReady'])
+                    test.assertEqual(test.read(b, 'web_ui.json')['groups'], groups)
+                    for site, data in sessions.items():
+                        loaded = test.read(b, 'cam_sessions.json')[site]
+                        test.assertEqual(loaded['user'], data['user'])
+                        test.assertEqual(loaded['cookies'][0]['value'], data['cookies'][0]['value'])
+                    raise SyncError('Synthetic archive interruption.')
+                return super().blob(sha)
+
+        b.transport_factory = lambda token: BulkUnavailable(self.remote)
+        with self.assertRaisesRegex(SyncError, 'archive interruption'):
+            b.run()
+        self.assertFalse((b.profile / 'playback_history.json').exists())
+        self.assertEqual(self.read(b, 'web_ui.json')['groups'], groups)
+        b.transport_factory = lambda token: Transport(self.remote)
+        b.run()
+        self.assertEqual(self.read(b, 'playback_history.json'), [{'id': 1}])
+        self.assertEqual(self.remote.revision, before, 'a receiver must not republish received data')
+
+    def test_retry_after_upload_failure_does_not_download_the_same_data_again(self):
+        a, b = self.client('sender'), self.client('receiver')
+        self.write(a, 'playback_history.json', [{'id': 'remote-only'}])
+        self.write(b, 'settings.json', {'theme-for-b': 'local change'})
+        a.run()
+        self.remote.fail_commit = True
+        with self.assertRaises(SyncError):
+            b.run()
+        self.assertEqual(self.read(b, 'playback_history.json'), [{'id': 'remote-only'}])
+        self.remote.fail_commit = False
+
+        class ManifestOnly(Transport):
+            def blob(self, sha):
+                if sha != self.remote.manifest:
+                    raise AssertionError('This data was already successfully imported.')
+                return super().blob(sha)
+
+        b.transport_factory = lambda token: ManifestOnly(self.remote)
+        b.run()
+        self.assertEqual(self.read(b, 'settings.json'), {'theme-for-b': 'local change'})
 
 
 if __name__ == '__main__':

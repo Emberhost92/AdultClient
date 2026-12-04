@@ -438,10 +438,22 @@ class ProfileSources:
                             if (count - 1) % 200 == 0:
                                 if progress:
                                     progress(completed + count - 1)
-                                self.throttle()
-                            value = self.state.get('db/' + filename + '/' + table + '/' + encoded)
-                            cols, pk = self.schemas[filename][table]
+                                if validate:
+                                    self.throttle()
+                            key = 'db/' + filename + '/' + table + '/' + encoded
+                            schema = self.schemas[filename].get(table)
+                            if schema is None:
+                                if not validate:
+                                    continue
+                                raise ValueError('Eine Tabelle fehlt in der lokalen Datenbank: ' + table)
+                            cols, pk = schema
                             ident = json.loads(base64.urlsafe_b64decode(encoded + '=' * (-len(encoded) % 4)))
+                            if not validate and hasattr(changes, 'written_value'):
+                                current = db.execute('SELECT ' + ','.join(map(qi, cols)) + ' FROM ' + qi(table) + ' WHERE ' +
+                                                     ' AND '.join(qi(k) + '=?' for k in pk), ident).fetchone()
+                                if (self.encode_row(cols, current) if current else None) != changes.written_value(key):
+                                    continue
+                            value = self.state.get(key)
                             if value is None:
                                 db.execute('DELETE FROM ' + qi(table) + ' WHERE ' + ' AND '.join(qi(k) + '=?' for k in pk), ident)
                             else:

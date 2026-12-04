@@ -105,7 +105,9 @@ persönlichen Daten bleiben außerhalb der Datei. AdultClient prüft die Datei
 vor dem Verbinden und speichert die Verbindung danach unter dem Windows-Konto.
 
 Der erste Abgleich einer großen Modeldatenbank dauert länger. Danach werden
-Änderungen inkrementell übertragen. Die Ansicht zeigt beim Herunterladen,
+Änderungen inkrementell übertragen. Bei der Einrichtung eines weiteren PCs
+übernimmt AdultClient Favoriten, Gruppen und gespeicherte Anbieterzugänge zuerst.
+Die übrigen Daten lädt die App im Hintergrund. Die Ansicht zeigt beim Herunterladen,
 Übernehmen und Hochladen den Fortschritt aus tatsächlich bearbeiteten Daten.
 Zeitpunkt und Umfang der letzten Datenübertragung stehen darunter.
 **Jetzt abgleichen** stößt einen Lauf an. Unter **Weitere Optionen** kannst du

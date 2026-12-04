@@ -7,7 +7,7 @@
     'adultclient-offline-posters': ['posters'],
   };
   const localAllowed = key => /^(ah-|ac-|adultclient\.)/.test(key) && !/^(ah-settings-draft$|ah-cam-fav-imported$|ah-cam-origin:)|(-lease|-heartbeat|-owner|-instance|-restart)$/.test(key);
-  let lastUIChange = 0, mediaDirty = true;
+  let lastUIChange = 0, lastFavoriteChange = 0, favoriteRefresh, mediaDirty = true;
   let running = false, previous = new Map(), pendingTimer, enabled = false;
   const request = async body => {
     const response = await fetch('/api/github-sync', body ? {
@@ -17,6 +17,18 @@
     if (!value.ok) throw Error(value.error || 'Abgleich nicht erreichbar.');
     return value;
   };
+  async function refreshFavorites(at) {
+    if (!(at > lastFavoriteChange) || !root.AdultClientSyncedFavorites) return;
+    if (favoriteRefresh) return favoriteRefresh;
+    favoriteRefresh = (async () => {
+      try {
+        const response = await fetch('/api/ui', {cache:'no-store',signal:AbortSignal.timeout(8000)});
+        if (response.ok && root.AdultClientSyncedFavorites(await response.json())) lastFavoriteChange = at;
+      } catch {} // The next status update retries without interrupting playback.
+      finally { favoriteRefresh = null; }
+    })();
+    return favoriteRefresh;
+  }
   function playing() {
     return [...document.querySelectorAll('video')].some(v => !v.paused && !v.ended && v.readyState >= 2);
   }
@@ -172,6 +184,7 @@
       let result={pending:{}},batch={},size=0;
       async function send(remove=[],final=false){
         const reply=await request({op:'browser',entries:batch,deleted:remove,active:playing(),batch:batchId,final});
+        void refreshFavorites(reply.uiChangedAt);
         if(reply.busy){setTimeout(tick,5000);return false;}
         Object.assign(result.pending,reply.pending);result.uiChangedAt=reply.uiChangedAt;result.more=reply.more;
         batch={};size=0;return true;
@@ -220,6 +233,8 @@
     meter.append(bar,progressText);
     const lastCheck=element('p');
     const lastTransfer=element('p');
+    const personalReady=element('p','Favoriten, Gruppen und gespeicherte Zugänge sind bereits verfügbar. Weitere Daten werden abgeglichen.');
+    personalReady.hidden=true;
     const error=element('p');
     error.setAttribute('role','alert');
     const connected=element('div');
@@ -303,6 +318,7 @@
       lastCheck.hidden=!state?.lastSuccess;
       if(state?.lastSuccess)writeText(lastCheck,translate('Letzter erfolgreicher Abgleich')+': '+new Date(state.lastSuccess*1000).toLocaleString(locale()));
       lastTransfer.hidden=!state?.lastTransfer;
+      personalReady.hidden=!(state?.connected&&state.personalReady&&!state.lastSuccess);
       if(state?.lastTransfer){
         const transfer=state.lastTransfer;
         const summary=[translate('Letzte Datenübertragung')+': '+new Date(transfer.at*1000).toLocaleString(locale())];
@@ -316,6 +332,7 @@
       const next=await request();
       if(sequence!==refreshSequence)return;
       state=next;
+      void refreshFavorites(state.uiChangedAt);
       if(!connecting)enabled=state.connected;
       renderProgress();
       error.textContent=actionError||state.error||root.AdultClientSync.lastError||'';
@@ -430,7 +447,7 @@
     actions.className='row';
     actions.append(download,now);
     connected.append(actions,element('p','Nimm die Datei privat mit und wähle sie auf PC 2 unter Einstellungen → Synchronisierung.'),options);
-    section.append(element('h3','Private GitHub-Synchronisierung'),status,meter,lastCheck,lastTransfer,error,connected,setup);
+    section.append(element('h3','Private GitHub-Synchronisierung'),status,meter,personalReady,lastCheck,lastTransfer,error,connected,setup);
     host.append(section);
     await refresh();
     async function poll() {
@@ -449,7 +466,7 @@
     setTimeout(poll,meter.hidden?5000:1200);
   }
   root.AdultClientSync={mount,tick,lastError:'',encode,decode,localAllowed};
-  request().then(s=>{enabled=s.connected;if(enabled)tick();}).catch(()=>{});
+  request().then(s=>{enabled=s.connected;if(enabled){void refreshFavorites(s.uiChangedAt);tick();}}).catch(()=>{});
   setInterval(tick,30000);
   setInterval(()=>{mediaDirty=true;},300000);
   root.addEventListener('adultclient-media-changed',()=>{mediaDirty=true;});

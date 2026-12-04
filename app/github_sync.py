@@ -25,6 +25,10 @@ SETUP_FORMAT = 'adultclient-sync-device'
 MAX_CHUNK = 8 * 1024 * 1024
 ABSENT = object()
 SESSION_PREFIX = 'file/cam_sessions.json/'
+PERSONAL_PREFIXES = ('file/web_ui.json/', SESSION_PREFIX, 'file/cam_favorites.json/',
+                     'file/performer_favorites.json/', 'file/custom_collections.json/',
+                     'secret/account_credentials.json/')
+PERSONAL_LIMIT = 2 * 1024 * 1024
 
 
 def merge_session(base, local, remote, conflicts):
@@ -198,6 +202,14 @@ class State:
         part = hashlib.sha256(key.encode()).hexdigest()[:2]
         self.db.execute('INSERT INTO entries(key,value,part,dirty) VALUES(?,?,?,1) ON CONFLICT(key) DO UPDATE SET value=excluded.value,dirty=1', (key, raw, part))
 
+    def receive(self, key, value, remote):
+        self.set(key, value)
+        if value == remote:
+            self.db.execute('UPDATE entries SET base=value,dirty=0 WHERE key=?', (key,))
+        else:
+            self.db.execute('UPDATE entries SET base=?,dirty=1 WHERE key=?',
+                            (self.pack(remote, private=not key.startswith('db/')), key))
+
     def keys(self, prefix):
         return (r[0] for r in self.db.execute('SELECT key FROM entries WHERE key>=? AND key<?', (prefix, prefix+'\uffff')))
 
@@ -333,6 +345,16 @@ class Changes:
                    (prefix, prefix+'\uffff')).fetchone()[0] for prefix in ('file/', 'secret/', 'asset/', 'db/'))
 
 
+class UndoChanges(Changes):
+    def items_light(self):
+        for key, raw in self.state.db.execute("SELECT p.key,CASE WHEN p.key LIKE 'asset/%' THEN u.old END FROM pending p JOIN undo u USING(key) ORDER BY p.key"):
+            yield key, self.state.unpack(raw) if raw is not None else None
+
+    def written_value(self, key):
+        row = self.state.db.execute('SELECT value FROM pending WHERE key=?', (key,)).fetchone()
+        return self.state.unpack(row[0]) if row else ABSENT
+
+
 class Sync:
     def __init__(self, profile, lock_for=None, changed=None, before=None, transport=None):
         self.profile = Path(profile)
@@ -351,6 +373,8 @@ class Sync:
         self.last_attempt = 0
         self.paused = self.state.meta('paused', False)
         self.cached_status = {}
+        self.ui_changed_at = self.state.meta('uiChangedAt')
+        self.personal_ready = bool(self.state.meta('personal-ready'))
         self.background_mode = False
 
     def set_stage(self, phase, kind=None, total=None):
@@ -406,7 +430,8 @@ class Sync:
                 self.state.lock.release()
         return {'ok': True, 'connected': self.configured(), 'paused': self.paused,
                 **self.progress_state, 'error': self.error,
-                'repository': REPO, 'browserSeen': self.last_browser, **details}
+                'repository': REPO, 'browserSeen': self.last_browser, 'uiChangedAt': self.ui_changed_at,
+                'personalReady': self.personal_ready, **details}
 
     def setup_file(self):
         connection = self.vault.get('connection')
@@ -503,33 +528,130 @@ class Sync:
     def restore_pending(self):
         if not self.state.meta('import-active'):
             return
-        self.set_stage('Unterbrochenen Import wiederherstellen', 'restore')
-        for key, old, base in self.state.db.execute('SELECT key,old,base FROM undo'):
-            if old is None:
-                self.state.db.execute('DELETE FROM entries WHERE key=?', (key,))
-            else:
-                self.state.set(key, self.state.unpack(old))
-                self.state.db.execute('UPDATE entries SET base=? WHERE key=?', (base, key))
-        class Undo:
-            def items(inner):
-                for key, old, base in self.state.db.execute('SELECT key,old,base FROM undo'):
-                    yield key, self.state.unpack(old) if old is not None else None
+        db = self.state.db
+        total = db.execute('SELECT count(*) FROM undo').fetchone()[0]
+        self.set_stage('Unterbrochenen Import wiederherstellen', 'restore', total)
+        completed, cursor = 0, ''
+        # The undo journal already contains the original protected blobs. Restore
+        # them in bounded SQL batches instead of decrypting and repacking every row.
+        while keys := db.execute('SELECT key FROM undo WHERE key>? ORDER BY key LIMIT 8192', (cursor,)).fetchall():
+            end = keys[-1][0]
+            db.execute('DELETE FROM entries WHERE key IN (SELECT key FROM undo WHERE old IS NULL AND key>? AND key<=?)', (cursor, end))
+            db.execute('''UPDATE entries SET value=u.old,base=u.base,
+                          dirty=CASE WHEN u.old=u.base THEN 0 ELSE 1 END
+                          FROM undo u WHERE entries.key=u.key AND u.old IS NOT NULL AND u.key>? AND u.key<=?''', (cursor, end))
+            self.state.flush()
+            completed += len(keys)
+            self.advance(completed)
+            cursor = end
         if self.state.meta('sources-applying', False):
-            self.sources.apply(Undo(), validate=False)
             previous_backup = self.state.meta('import-backup')
-            if previous_backup:
-                backup = Path(previous_backup)
-                if backup.is_relative_to(self.state.root / 'backups') and backup.exists():
-                    for marker in backup.rglob('*.absent'):
-                        relative = marker.relative_to(backup)
-                        target = self.sources.secure_path(str(relative)[:-7])
-                        target.unlink(missing_ok=True)
+            backup = Path(previous_backup).resolve() if previous_backup else None
+            backup_root = (self.state.root / 'backups').resolve()
+            if backup is None or backup.parent != backup_root:
+                raise SyncError('Die Sicherung des unterbrochenen Imports wurde nicht gefunden.')
+            self.state.backup = backup
+            undo = UndoChanges(self.state)
+            self.set_stage('Lokale Einträge wiederherstellen', 'restore', undo.source_count())
+            self.sources.apply(undo, validate=False, progress=self.advance)
+            if backup.exists():
+                for marker in backup.rglob('*.absent'):
+                    relative = marker.relative_to(backup)
+                    target = self.sources.secure_path(str(relative)[:-7])
+                    target.unlink(missing_ok=True)
         self.state.set_meta('sources-applying', False)
         self.state.set_meta('import-active', False)
-        self.state.set_meta('sources-applying', False)
         self.state.db.execute("DELETE FROM pending WHERE key NOT LIKE 'browser/%' AND key NOT LIKE 'local/%'")
         self.state.db.execute('DELETE FROM undo')
         self.state.flush()
+        self.ui_changed_at = self.state.meta('uiChangedAt')
+
+    def begin_import(self):
+        self.state.backup = self.state.root / 'backups' / (time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:8])
+        self.state.db.execute('DELETE FROM undo')
+        self.state.set_meta('import-active', True)
+        self.state.set_meta('sources-applying', False)
+        self.state.set_meta('import-backup', str(self.state.backup))
+        self.state.flush()
+
+    def finish_import(self, remote_parts=None, personal_sha=None):
+        self.state.set_meta('sources-applying', True)
+        self.state.flush()
+        self.apply_pending()
+        self.state.set_meta('import-active', False)
+        self.state.set_meta('sources-applying', False)
+        if remote_parts is not None:
+            self.state.set_meta('remote-parts', remote_parts)
+        if personal_sha is not None:
+            self.state.set_meta('personal-ready', personal_sha)
+        self.state.db.execute("DELETE FROM pending WHERE key NOT LIKE 'browser/%' AND key NOT LIKE 'local/%'")
+        self.state.db.execute('DELETE FROM undo')
+        self.state.flush()
+        self.ui_changed_at = self.state.meta('uiChangedAt')
+        if personal_sha is not None:
+            self.personal_ready = True
+
+    def personal_snapshot(self):
+        documents, size = {}, 0
+        for prefix in PERSONAL_PREFIXES:
+            for key, value in self.state.values(prefix):
+                size += len(canonical({key: value}))
+                if size > PERSONAL_LIMIT:
+                    return None
+                documents[key] = value
+        return documents or None
+
+    def receive_document(self, key, incoming):
+        db = self.state.db
+        row = db.execute('SELECT value,base FROM entries WHERE key=?', (key,)).fetchone()
+        db.execute('INSERT OR IGNORE INTO undo VALUES(?,?,?)', (key, row[0] if row else None, row[1] if row else None))
+        local = self.state.unpack(row[0]) if row else ABSENT
+        base = self.state.unpack(row[1]) if row and row[1] is not None else ABSENT
+        conflicts = []
+        if base is ABSENT and key.startswith('local/'):
+            local = ABSENT
+        public_seed = False
+        if base is ABSENT and key.startswith('db/') and isinstance(incoming, dict):
+            table = key.split('/')[2]
+            columns = incoming.get('columns', {})
+            public_seed = table in ('source_catalog', 'source_gallery', 'source_links', 'box_scenes') or (table == 'records' and columns.get('bucket') in ('profiles', 'lang', 'people')) or (table == 'cache' and columns.get('kind') in ('sources', 'source-coverage', 'box-features', 'box-state', 'box-summary', 'metadata-features', 'translation'))
+        # A provider login or session is a single identity.
+        if public_seed:
+            value = incoming
+        elif key.startswith(SESSION_PREFIX) and '/' not in key[len(SESSION_PREFIX):]:
+            value = merge_session(base, local, incoming, conflicts)
+        elif key.startswith(('secret/', SESSION_PREFIX)) and local is not ABSENT and local != incoming and base != local and base != incoming:
+            conflicts.append({'path': '', 'local': local, 'remote': incoming})
+            value = local
+        else:
+            value = merge(base, local, incoming, conflicts, context=key)
+        if value is ABSENT:
+            value = None
+        for conflict in conflicts:
+            ident = hashlib.sha256(canonical([key, conflict])).hexdigest()
+            db.execute('INSERT OR IGNORE INTO conflicts VALUES(?,?,?)', (ident, key, self.state.pack(conflict)))
+            self.state.set('conflict/' + ident, {'key': key, 'details': conflict})
+        if local is ABSENT or value != local:
+            db.execute('INSERT OR REPLACE INTO pending VALUES(?,?,?)', (key, row[0] if row else None, self.state.pack(value, private=not key.startswith('db/'))))
+        if key.startswith('conflict/'):
+            ident = key.split('/', 1)[1]
+            if value is None:
+                db.execute('DELETE FROM conflicts WHERE id=?', (ident,))
+            else:
+                db.execute('INSERT OR IGNORE INTO conflicts VALUES(?,?,?)', (ident, value['key'], self.state.pack(value['details'])))
+        self.state.receive(key, value, incoming)
+
+    def apply_personal_snapshot(self, snapshot, remote_sha):
+        if not snapshot or self.state.meta('lastSuccess') or self.state.meta('personal-ready') == remote_sha:
+            return
+        if not isinstance(snapshot, dict) or len(canonical(snapshot)) > PERSONAL_LIMIT:
+            raise SyncError('Ungültiger persönlicher Datenstand.')
+        if any(not key.startswith(PERSONAL_PREFIXES) for key in snapshot):
+            raise SyncError('Unbekannter Bereich im persönlichen Datenstand.')
+        self.begin_import()
+        for key, value in snapshot.items():
+            self.receive_document(key, value)
+        self.finish_import(personal_sha=remote_sha)
 
     def run(self):
         if not self.run_lock.acquire(False):
@@ -553,7 +675,8 @@ class Sync:
                 try:
                     self._run()
                 except Exception:
-                    self.restore_pending()
+                    if (self.progress_state['activity'] or {}).get('kind') != 'restore':
+                        self.restore_pending()
                     raise
         finally:
             process_lock.close()
@@ -561,19 +684,18 @@ class Sync:
 
     def _run(self):
         self.error = ''
+        self.restore_pending()
         self.set_stage('Verbindung zu GitHub prüfen', 'check')
         credentials = self.vault.get('connection')
         transport = self.transport_factory(credentials['token'])
         transport.verify(credentials.get('repo_id'))
-        self.state.backup = self.state.root / 'backups' / (time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:8])
-        self.restore_pending()
         self.set_stage('Lokale Daten prüfen', 'scan')
         self.before()
         decisions = list(self.state.db.execute("SELECT key,old,value FROM pending WHERE key NOT LIKE 'browser/%' AND key NOT LIKE 'local/%'"))
         self.sources.collect_files()
         self.sources.collect_databases(progress=self.advance)
         if decisions:
-            self.state.db.execute('DELETE FROM undo')
+            self.begin_import()
             for key, old, selected in decisions:
                 current = self.state.db.execute('SELECT value,base FROM entries WHERE key=?', (key,)).fetchone()
                 self.state.db.execute('INSERT INTO undo VALUES(?,?,?)', (key, current[0] if current else None, current[1] if current else None))
@@ -588,31 +710,21 @@ class Sync:
                     ident = hashlib.sha256(canonical([key, detail])).hexdigest()
                     self.state.db.execute('INSERT OR IGNORE INTO conflicts VALUES(?,?,?)', (ident, key, self.state.pack(detail)))
                     self.state.set('conflict/' + ident, {'key': key, 'details': detail})
-            self.state.set_meta('import-active', True)
-            self.state.set_meta('sources-applying', True)
-            self.state.set_meta('import-backup', str(self.state.backup))
-            self.state.flush()
-            self.apply_pending()
-            self.state.set_meta('import-active', False)
-            self.state.set_meta('sources-applying', False)
-            self.state.db.execute('DELETE FROM undo')
-            self.state.db.execute("DELETE FROM pending WHERE key NOT LIKE 'browser/%' AND key NOT LIKE 'local/%'")
+            self.finish_import()
         self.state.flush()
         self.set_stage('Datenstand auf GitHub prüfen', 'check')
         parent, tree, remote_sha = transport.head()
         remote = self.unpack(transport.blob(remote_sha), 'manifest') if remote_sha else {'format': 1, 'parts': {}}
         if remote.get('format') not in (1, 2) or not isinstance(remote.get('parts'), dict):
             raise SyncError('Die entfernten Daten benötigen eine andere AdultClient-Version.')
+        self.apply_personal_snapshot(remote.get('personal'), remote_sha)
         known = self.state.meta('remote-parts', {})
         legacy_base = {}
         if remote.get('format') == 1:
             for key, raw in self.state.db.execute('SELECT key,base FROM entries WHERE key>=? AND key<? AND base IS NOT NULL', (SESSION_PREFIX, SESSION_PREFIX+'\uffff')):
                 legacy_session_field(legacy_base, key, self.state.unpack(raw))
         legacy_remote = copy.deepcopy(legacy_base)
-        self.state.db.execute('DELETE FROM undo')
-        self.state.set_meta('sources-applying', False)
-        self.state.set_meta('import-active', True)
-        self.state.flush()
+        self.begin_import()
         download_parts = []
         for part, shas in remote['parts'].items():
             if len(part) != 2 or any(c not in '0123456789abcdef' for c in part) or not isinstance(shas, list):
@@ -635,50 +747,13 @@ class Sync:
                 for key, incoming in documents.items():
                     if hashlib.sha256(key.encode()).hexdigest()[:2] != part:
                         raise SyncError('Ein Datensatz liegt im falschen Datenteil.')
-                    row = self.state.db.execute('SELECT value,base FROM entries WHERE key=?', (key,)).fetchone()
-                    self.state.db.execute('INSERT OR IGNORE INTO undo VALUES(?,?,?)', (key, row[0] if row else None, row[1] if row else None))
                     if remote.get('format') == 1 and key.startswith(SESSION_PREFIX):
+                        row = self.state.db.execute('SELECT value,base FROM entries WHERE key=?', (key,)).fetchone()
+                        self.state.db.execute('INSERT OR IGNORE INTO undo VALUES(?,?,?)', (key, row[0] if row else None, row[1] if row else None))
                         legacy_session_field(legacy_remote, key, incoming)
-                        self.state.set(key, None)
-                        self.state.db.execute('UPDATE entries SET base=? WHERE key=?', (self.state.pack(incoming), key))
-                        continue
-                    local = self.state.unpack(row[0]) if row else ABSENT
-                    base = self.state.unpack(row[1]) if row and row[1] is not None else ABSENT
-                    conflicts = []
-                    if base is ABSENT and key.startswith('local/'):
-                        local = ABSENT
-                    public_seed = False
-                    if base is ABSENT and key.startswith('db/') and isinstance(incoming, dict):
-                        table = key.split('/')[2]
-                        columns = incoming.get('columns', {})
-                        public_seed = table in ('source_catalog', 'source_gallery', 'source_links', 'box_scenes') or (table == 'records' and columns.get('bucket') in ('profiles', 'lang', 'people')) or (table == 'cache' and columns.get('kind') in ('sources', 'source-coverage', 'box-features', 'box-state', 'box-summary', 'metadata-features', 'translation'))
-                    # Secrets and account sessions are indivisible identities, not
-                    # independent fields to splice into a potentially invalid login.
-                    if public_seed:
-                        value = incoming
-                    elif key.startswith(SESSION_PREFIX) and '/' not in key[len(SESSION_PREFIX):]:
-                        value = merge_session(base, local, incoming, conflicts)
-                    elif key.startswith(('secret/', 'file/cam_sessions.json/')) and local != incoming and base != local and base != incoming and local is not ABSENT:
-                        conflicts.append({'path': '', 'local': local, 'remote': incoming})
-                        value = local
+                        self.state.receive(key, None, incoming)
                     else:
-                        value = merge(base, local, incoming, conflicts, context=key)
-                    if value is ABSENT:
-                        value = None
-                    for conflict in conflicts:
-                        ident = hashlib.sha256(canonical([key, conflict])).hexdigest()
-                        self.state.db.execute('INSERT OR IGNORE INTO conflicts VALUES(?,?,?)', (ident, key, self.state.pack(conflict)))
-                        self.state.set('conflict/' + ident, {'key': key, 'details': conflict})
-                    if local is ABSENT or value != local:
-                        self.state.db.execute('INSERT OR REPLACE INTO pending VALUES(?,?,?)', (key, row[0] if row else None, self.state.pack(value, private=not key.startswith('db/'))))
-                    if key.startswith('conflict/'):
-                        if value is None:
-                            self.state.db.execute('DELETE FROM conflicts WHERE id=?', (key.split('/', 1)[1],))
-                        else:
-                            self.state.db.execute('INSERT OR IGNORE INTO conflicts VALUES(?,?,?)', (key.split('/', 1)[1], value['key'], self.state.pack(value['details'])))
-                    self.state.set(key, value)
-                    # Baseline tracks the remote fact, even for an unresolved conflict.
-                    self.state.db.execute('UPDATE entries SET base=? WHERE key=?', (self.state.pack(incoming, private=not key.startswith('db/')), key))
+                        self.receive_document(key, incoming)
                 completed += 1
                 self.advance(completed)
             self.state.flush()
@@ -700,24 +775,10 @@ class Sync:
                     self.state.set('conflict/' + ident, {'key': key, 'details': detail})
                 if local is ABSENT or local != value:
                     self.state.db.execute('INSERT OR REPLACE INTO pending VALUES(?,?,?)', (key, row[0] if row else None, self.state.pack(value)))
-                self.state.set(key, value)
-                self.state.db.execute('UPDATE entries SET base=? WHERE key=?', (self.state.pack(incoming), key))
-        # Persist an undo journal before changing any live source. Browser
-        # changes stay staged until their validated bridge acknowledges them.
-        self.state.set_meta('import-active', True)
-        self.state.set_meta('import-backup', str(self.state.backup))
-        self.state.flush()
-        self.state.set_meta('sources-applying', True)
-        self.state.flush()
-        try:
-            self.apply_pending()
-        except Exception:
-            self.restore_pending()
-            raise
-        self.state.set_meta('import-active', False)
-        self.state.db.execute("DELETE FROM pending WHERE key NOT LIKE 'browser/%' AND key NOT LIKE 'local/%'")
-        self.state.db.execute('DELETE FROM undo')
-        self.state.flush()
+                self.state.receive(key, value, incoming)
+        # Record the imported baseline before uploading any independent changes.
+        # A failed upload must not cause another full download on the next run.
+        self.finish_import(remote_parts=remote['parts'], personal_sha=remote_sha)
         parts = dict(remote['parts'])
         uploaded = []
         sent = 0
@@ -741,11 +802,13 @@ class Sync:
             parts[part] = shas
             uploaded.extend(shas)
             self.advance(index + 1)
-        if dirty_parts:
-            sent = self.progress_state['activity']['bytes']
+        if dirty_parts or (remote_sha and 'personal' not in remote):
+            if dirty_parts:
+                sent = self.progress_state['activity']['bytes']
             self.set_stage('Datenstand auf GitHub bestätigen', 'commit')
             counts = dict(self.state.db.execute("SELECT substr(key,1,instr(key,'/')-1),count(*) FROM entries GROUP BY 1"))
             manifest = {'format': 2, 'minimum_program': '0.3.14-beta.2', 'parts': parts, 'counts': counts, 'device': self.state.meta('device'), 'updated': time.time()}
+            manifest['personal'] = self.personal_snapshot()
             transport.commit(parent, tree, self.packet(manifest, 'manifest'), uploaded)
         self.state.db.execute('UPDATE entries SET base=value,dirty=0 WHERE dirty=1')
         self.state.set_meta('remote-parts', parts)
@@ -776,7 +839,7 @@ class Sync:
         allowed = ('browser/adulthideout.livecam.studio/', 'browser/adulthideout.multitube/',
                    'browser/adultclient-offline-posters/', 'local/')
         if not self.state.lock.acquire(False):
-            return {'ok': True, 'busy': True, 'pending': {}}
+            return {'ok': True, 'busy': True, 'pending': {}, 'uiChangedAt': self.ui_changed_at}
         try:
             pending_keys = {r[0] for r in self.state.db.execute("SELECT key FROM pending WHERE key LIKE 'browser/%' OR key LIKE 'local/%'")}
             if batch:
@@ -818,13 +881,12 @@ class Sync:
                     break
                 pending[key] = value
                 budget += size
-            ui_changed = self.state.meta('uiChangedAt')
             self.state.flush()
         finally:
             self.state.lock.release()
         if count:
             self.wake.set()
-        return {'ok': True, 'pending': pending, 'uiChangedAt': ui_changed, 'more': len(pending_keys)>len(pending)}
+        return {'ok': True, 'pending': pending, 'uiChangedAt': self.ui_changed_at, 'more': len(pending_keys)>len(pending)}
 
     def command(self, body):
         op = body.get('op')

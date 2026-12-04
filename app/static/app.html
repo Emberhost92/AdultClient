@@ -3038,6 +3038,16 @@ function applySitePreferences(ui) {
   }
   renderFavNav();
 }
+window.AdultClientSyncedFavorites = ui => {
+  if (!state.catalog || !state.ui) return false;
+  const updated = { ...state.ui };
+  for (const key of ["favorites", "hiddenSites", "groups", "follows", "saved", "starFavs"]) {
+    if (Array.isArray(ui[key])) updated[key] = ui[key];
+  }
+  applySitePreferences(updated);
+  if (state.view === "bookmarks") renderBookmarks();
+  return true;
+};
 function mediaLibraryContext() {
   const place = state.stack[state.stack.length - 1];
   return {

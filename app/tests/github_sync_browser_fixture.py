@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+import time
 from http.server import ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -46,14 +47,24 @@ def main():
             profile.mkdir()
             if index == 0:
                 (profile / 'settings.json').write_text(json.dumps({f'fixture{i}': i for i in range(8)}))
+                (profile / 'web_ui.json').write_text(json.dumps({'groups': [{'id': '12345678', 'name': 'Transfer-Testgruppe', 'items': [], 'children': []}]}))
             store = StarStore(profile); store.load(); store.db.close()
             sync = Sync(profile, transport=lambda token: TestTransport(remote))
+            def notify_profile_change(name, changes, synchronizer=sync):
+                if name == 'web_ui.json':
+                    synchronizer.state.set_meta('uiChangedAt', time.time())
+            sync.sources.changed = notify_profile_change
             class Fixture(BrowserFixture):
                 synchronizer = sync
 
                 def do_GET(self):
-                    if urlsplit(self.path).path == '/api/github-sync':
+                    path = urlsplit(self.path).path
+                    if path == '/api/github-sync':
                         self._send(200, json.dumps(self.synchronizer.status()), 'application/json', -1)
+                    elif path == '/api/ui' and (ui := self.synchronizer.profile / 'web_ui.json').exists():
+                        profile_ui = {'theme': {}, 'groups': [], 'favorites': [], 'recent': []}
+                        profile_ui.update(json.loads(ui.read_bytes()))
+                        self._send(200, json.dumps(profile_ui), 'application/json', -1)
                     else:
                         super().do_GET()
 

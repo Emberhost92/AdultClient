@@ -388,5 +388,8 @@
   "Konflikte": "conflicts",
   "Abgleichstatus nicht erreichbar": "Sync status unavailable",
   "Der aktuelle Stand konnte nicht gelesen werden.": "The current sync status could not be read.",
-  "Setze den Abgleich unter „Weitere Optionen“ zuerst fort.": "Resume sync under More options first."
+  "Setze den Abgleich unter „Weitere Optionen“ zuerst fort.": "Resume sync under More options first.",
+  "Unterbrochenen Import wiederherstellen": "Recovering an interrupted import",
+  "Lokale Einträge wiederherstellen": "Restoring local entries",
+  "Favoriten, Gruppen und gespeicherte Zugänge sind bereits verfügbar. Weitere Daten werden abgeglichen.": "Favorites, groups and saved accounts are already available. Remaining data is still syncing."
 }

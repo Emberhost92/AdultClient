@@ -19,12 +19,13 @@ async function main(){
     await p.getByRole('tab',{name:'Synchronisierung',exact:true}).click();
     await p.locator('#ds-panel-sync').getByRole('heading',{name:'Private GitHub-Synchronisierung'}).waitFor();
   }
-  async function checkProgress(page, panel, direction, phase){
+  async function checkProgress(page, panel, direction, phase, beforeResume){
     await panel.getByText(phase,{exact:true}).waitFor({timeout:15000});
     const meter=panel.getByRole('progressbar',{name:'Fortschritt der Synchronisierung'});
     await meter.waitFor({timeout:5000});
     const [current,total]=await Promise.all([meter.getAttribute('value'),meter.getAttribute('max')]);
     assert(Number(current)>0 && Number(current)<Number(total),'data transfer must show real partial progress');
+    if(beforeResume)await beforeResume();
     const response=await fetch(new URL('/__test__/continue-sync?direction='+direction,page.url()),{method:'POST'});
     assert(response.ok);
   }
@@ -58,7 +59,11 @@ async function main(){
     const target=b.locator('#ds-panel-sync');
     await target.getByLabel('Einrichtungsdatei auswählen',{exact:true}).setInputFiles({name:downloaded.suggestedFilename(),mimeType:'application/json',buffer:file});
     await target.getByRole('button',{name:'Gespeicherten GitHub-Zugang verwenden',exact:true}).click();
-    await checkProgress(b,target,'download','Daten von GitHub herunterladen');
+    await checkProgress(b,target,'download','Daten von GitHub herunterladen',async()=>{
+      if(!await b.locator('#fav-nav').isVisible())await b.locator('nav button[data-id="bookmarks"] .chev').click();
+      await b.locator('#fav-list').getByText('Transfer-Testgruppe',{exact:true}).waitFor();
+      await target.getByText(/^Favoriten, Gruppen und gespeicherte Zugänge sind bereits verfügbar/).waitFor();
+    });
     await waitStatus(b,r=>!!r.lastSuccess);
     await b.evaluate(()=>AdultClientSync.tick());
     await b.waitForFunction(()=>localStorage.getItem('ah-ui-language')==='en');
