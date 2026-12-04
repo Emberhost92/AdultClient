@@ -1,0 +1,323 @@
+import base64
+import ast
+import copy
+import json
+from pathlib import Path
+import sqlite3
+import sys
+import tempfile
+import types
+import unittest
+import urllib.parse
+import os
+from http.server import BaseHTTPRequestHandler
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from account_vault import Vault, canonical
+from github_sync import Sync, SyncError, State, ABSENT, merge, GitHub
+from star_store import StarStore
+
+
+class Remote:
+    def __init__(self):
+        self.blobs = {}
+        self.manifest = None
+        self.revision = 0
+        self.private = True
+        self.fail_commit = False
+        self.on_commit = None
+
+
+class Transport:
+    def __init__(self, remote):
+        self.remote = remote
+
+    def verify(self, expected=None):
+        if not self.remote.private:
+            raise SyncError('Repository ist nicht privat.')
+        return 42
+
+    def head(self):
+        return self.remote.revision, 'tree', self.remote.manifest
+
+    def put_blob(self, raw):
+        import hashlib
+        sha = hashlib.sha256(raw).hexdigest()
+        self.remote.blobs[sha] = raw
+        return sha
+
+    def blob(self, sha):
+        return self.remote.blobs[sha]
+
+    def commit(self, parent, tree, manifest, parts):
+        if self.remote.on_commit:
+            action, self.remote.on_commit = self.remote.on_commit, None
+            action()
+        if parent != self.remote.revision or self.remote.fail_commit:
+            raise SyncError('Konkurrierender Commit.')
+        self.remote.manifest = self.put_blob(manifest)
+        self.remote.revision += 1
+        return self.remote.revision
+
+
+class SyncTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.remote = Remote()
+        self.key = base64.urlsafe_b64encode(b'a' * 32).decode()
+        self.clients = []
+
+    def tearDown(self):
+        for sync in self.clients:
+            sync.state.db.close()
+        self.temp.cleanup()
+
+    def client(self, name):
+        path = Path(self.temp.name) / name
+        path.mkdir(exist_ok=True)
+        store = StarStore(path)
+        store.load()
+        store.db.close()
+        sync = Sync(path, transport=lambda token: Transport(self.remote))
+        sync.vault.put('connection', token='test-token-value', key=self.key, repo_id=42)
+        sync.state.set_meta('device', name)
+        sync.state.flush()
+        self.clients.append(sync)
+        return sync
+
+    def write(self, sync, name, value):
+        (sync.profile / name).write_bytes(canonical(value))
+
+    def read(self, sync, name):
+        return json.loads((sync.profile / name).read_bytes())
+
+    def test_two_profiles_add_edit_delete_and_restart_credentials(self):
+        a, b = self.client('a'), self.client('b')
+        self.write(a, 'cam_library.json', {'models': {'first': {'saved': True, 'note': 'one'}}, 'favs': ['first']})
+        Vault(a.profile).put('stripchat:login', username='Synthetic', password='TEST-SECRET-DO-NOT-LOG')
+        a.run(); b.run()
+        self.assertEqual(self.read(b, 'cam_library.json')['favs'], ['first'])
+        self.assertEqual(Vault(b.profile).get('stripchat:login')['password'], 'TEST-SECRET-DO-NOT-LOG')
+        for raw in self.remote.blobs.values():
+            self.assertNotIn(b'TEST-SECRET', raw)
+        self.write(a, 'cam_library.json', {'models': {'first': {'saved': True, 'note': 'changed'}}, 'favs': ['first']})
+        self.write(b, 'cam_library.json', {'models': {'first': {'saved': True, 'note': 'one'}, 'second': {'saved': True}}, 'favs': ['first', 'second']})
+        a.run(); b.run(); a.run()
+        self.assertEqual(self.read(a, 'cam_library.json')['models']['first']['note'], 'changed')
+        self.assertIn('second', self.read(a, 'cam_library.json')['models'])
+        value = self.read(b, 'cam_library.json'); value['models'].pop('first'); value['favs'].remove('first')
+        self.write(b, 'cam_library.json', value)
+        b.run(); a.run(); b.run()
+        self.assertNotIn('first', self.read(a, 'cam_library.json')['models'])
+        self.assertNotIn('first', self.read(b, 'cam_library.json')['models'])
+
+    def test_database_changes_are_incremental_and_preserve_json(self):
+        a, b = self.client('a'), self.client('b')
+        db = sqlite3.connect(a.profile / 'star_data.sqlite3')
+        db.execute("INSERT INTO records VALUES('profiles','person',?)", (json.dumps({'note': 'A'}),)); db.commit()
+        a.run(); b.run()
+        target = sqlite3.connect(b.profile / 'star_data.sqlite3')
+        self.assertEqual(json.loads(target.execute("SELECT payload FROM records WHERE key='person'").fetchone()[0])['note'], 'A')
+        db.execute("UPDATE records SET payload=? WHERE key='person'", (json.dumps({'note': 'B'}),)); db.commit()
+        a.run(); b.run()
+        self.assertEqual(json.loads(target.execute("SELECT payload FROM records WHERE key='person'").fetchone()[0])['note'], 'B')
+        cursor = a.state.meta('db-cursor:star_data.sqlite3')
+        a.run()
+        self.assertEqual(a.state.meta('db-cursor:star_data.sqlite3'), cursor)
+        db.close(); target.close()
+
+    def test_video_files_excluded_images_and_list_json_preserved(self):
+        a, b = self.client('a'), self.client('b')
+        (a.profile / 'downloads').mkdir()
+        (a.profile / 'downloads' / 'video.mp4').write_bytes(b'VIDEO-BINARY-SENTINEL')
+        (a.profile / 'star_covers').mkdir()
+        (a.profile / 'star_covers' / 'cover.png').write_bytes(b'IMAGE-SENTINEL')
+        self.write(a, 'performer_favorites.json', ['A', 'B'])
+        a.run(); b.run()
+        self.assertFalse((b.profile / 'downloads').exists())
+        self.assertEqual((b.profile / 'star_covers' / 'cover.png').read_bytes(), b'IMAGE-SENTINEL')
+        self.assertEqual(self.read(b, 'performer_favorites.json'), ['A', 'B'])
+        self.assertFalse(any('video.mp4' in k for k in a.state.keys('')))
+
+    def test_wrong_key_and_visibility_never_apply_remote(self):
+        a, b = self.client('a'), self.client('b')
+        self.write(a, 'settings.json', {'setting': True}); a.run()
+        b.vault.put('connection', key=base64.urlsafe_b64encode(b'b' * 32).decode())
+        with self.assertRaises(SyncError): b.run()
+        self.assertFalse((b.profile / 'settings.json').exists())
+        self.remote.private = False
+        with self.assertRaises(SyncError): a.run()
+
+    def test_failed_publish_preserves_dirty_and_retries(self):
+        a = self.client('a')
+        self.write(a, 'settings.json', {'setting': 1})
+        self.remote.fail_commit = True
+        with self.assertRaises(SyncError): a.run()
+        self.assertIsNone(self.remote.manifest)
+        self.remote.fail_commit = False
+        a.run(); b = self.client('b'); b.run()
+        self.assertEqual(self.read(b, 'settings.json'), {'setting': 1})
+
+    def test_conflict_retains_both_values_and_resolves(self):
+        a, b = self.client('a'), self.client('b')
+        self.write(a, 'settings.json', {'theme': 'base'}); a.run(); b.run()
+        self.write(a, 'settings.json', {'theme': 'one'})
+        self.write(b, 'settings.json', {'theme': 'two'})
+        a.run(); b.run()
+        conflict = b.command({'op': 'conflicts'})['items'][0]
+        b.command({'op': 'resolve', 'id': conflict['id'], 'choice': 'remote'})
+        b.run(); a.run()
+        self.assertEqual(self.read(b, 'settings.json')['theme'], 'one')
+
+    def test_browser_pending_survives_multiple_syncs_until_ack(self):
+        a, b = self.client('a'), self.client('b')
+        key = 'local/ah-ui-language'
+        a.browser({key: 'en'}, []); a.run(); b.run(); b.run()
+        pending = b.browser({}, [])['pending']
+        self.assertEqual(pending[key], 'en')
+        b.command({'op': 'ack', 'entries': pending})
+        self.assertFalse(b.browser({}, [])['pending'])
+
+    def test_browser_snapshot_is_published_only_after_final_batch(self):
+        a, b = self.client('a'), self.client('b')
+        key = 'local/ah-ui-language'
+        a.browser({key: 'en'}, [], batch='snapshot', final=False)
+        self.assertIsNone(a.state.get(key))
+        a.run(); b.run()
+        self.assertNotIn(key, b.browser({}, [])['pending'])
+        a.browser({}, [], batch='snapshot', final=True)
+        a.run(); b.run()
+        self.assertEqual(b.browser({}, [])['pending'][key], 'en')
+
+    def test_waiting_browser_import_keeps_new_local_edits(self):
+        a, b = self.client('a'), self.client('b')
+        key = 'browser/adulthideout.livecam.studio/cache/preferences'
+        a.browser({key: {'one': 1, 'two': 1}}, []); a.run(); b.run()
+        b.command({'op': 'ack', 'entries': b.browser({}, [])['pending']})
+        a.browser({key: {'one': 2, 'two': 1}}, []); a.run(); b.run()
+        pending = b.browser({key: {'one': 1, 'two': 2}}, [], active=True)['pending']
+        self.assertEqual(pending[key], {'one': 2, 'two': 2})
+
+    def test_competing_commit_retries_without_losing_either_profile(self):
+        a, b = self.client('a'), self.client('b')
+        self.write(a, 'settings.json', {'one': 1})
+        self.write(b, 'settings.json', {'two': 2})
+        self.remote.on_commit = b.run
+        with self.assertRaises(SyncError):
+            a.run()
+        a.run(); b.run()
+        self.assertEqual(self.read(a, 'settings.json'), {'one': 1, 'two': 2})
+        self.assertEqual(self.read(b, 'settings.json'), {'one': 1, 'two': 2})
+
+    def test_github_large_tree_is_published_in_bounded_subtree_batches(self):
+        client = GitHub('synthetic-token')
+        client.repo_id = 42; client.branch = 'main'
+        client.verify = lambda expected: 42
+        client.put_blob = lambda raw: 'manifest-sha'
+        calls = []
+        def request(method, path, body=None):
+            calls.append((method, path, body))
+            if method == 'GET':
+                return {'tree': []}
+            if path.endswith('/git/trees'):
+                self.assertLessEqual(len(body['tree']), 32)
+                self.assertTrue(all('/' not in row['path'] for row in body['tree']))
+                return {'sha': 'tree-' + str(len(calls))}
+            if path.endswith('/git/commits'):
+                return {'sha': 'new-commit'}
+            self.assertFalse(body['force'])
+            return {}
+        client.request = request
+        parts = [format(i, '040x') for i in range(696)]
+        self.assertEqual(client.commit('parent', 'root', b'encrypted', parts), 'new-commit')
+        trees = [body for method, path, body in calls if method == 'POST' and path.endswith('/git/trees')]
+        self.assertEqual(len(trees), 23)
+        self.assertEqual(trees[-1]['tree'][1]['path'], 'chunks')
+        self.assertEqual(trees[-1]['tree'][1]['type'], 'tree')
+
+    def test_real_http_handler_serves_new_browser_module(self):
+        root = Path(__file__).resolve().parents[1]
+        tree = ast.parse((root / 'server.py').read_text(encoding='utf-8'))
+        node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'Handler')
+        scope = {'BaseHTTPRequestHandler': BaseHTTPRequestHandler, 'ROOT': str(root),
+                 'urllib': urllib, 'os': os, 'note_ui': lambda *a: None}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), 'real-static-handler', 'exec'), scope)
+        sent = []
+        handler = types.SimpleNamespace(path='/static/github_sync.js',
+                                        _send=lambda *args: sent.append(args))
+        scope['Handler'].do_GET(handler)
+        self.assertEqual(sent[0][0], 200)
+        self.assertIn('root.AdultClientSync', sent[0][1])
+
+    def test_idle_sync_does_not_publish_again(self):
+        a = self.client('a')
+        self.write(a, 'settings.json', {'one': 1})
+        a.run()
+        revision = self.remote.revision
+        before = a.state.db.total_changes
+        a.run(); a.run()
+        self.assertLess(a.state.db.total_changes-before, 30)
+        self.assertEqual(self.remote.revision, revision)
+
+    def test_conflict_decision_reaches_both_profiles(self):
+        a, b = self.client('a'), self.client('b')
+        self.write(a, 'settings.json', {'one': 0}); a.run(); b.run()
+        self.write(a, 'settings.json', {'one': 1})
+        self.write(b, 'settings.json', {'one': 2})
+        a.run(); b.run(); a.run()
+        self.assertTrue(a.command({'op': 'conflicts'})['items'])
+        item = b.command({'op': 'conflicts'})['items'][0]
+        b.command({'op': 'resolve', 'id': item['id'], 'choice': 'remote'})
+        b.run(); a.run(); b.run()
+        self.assertEqual(self.read(a, 'settings.json')['one'], 1)
+        self.assertEqual(self.read(b, 'settings.json')['one'], 1)
+        self.assertFalse(a.command({'op': 'conflicts'})['items'])
+
+    def test_corrupt_chunk_never_applies_a_partial_remote_profile(self):
+        a, b = self.client('a'), self.client('b')
+        self.write(a, 'settings.json', {'one': 1, 'two': 2})
+        a.run()
+        manifest = a.unpack(self.remote.blobs[self.remote.manifest], 'manifest')
+        sha = list(manifest['parts'].values())[-1][0]
+        saved = self.remote.blobs[sha]
+        self.remote.blobs[sha] = b'corrupt'
+        with self.assertRaises(SyncError): b.run()
+        self.assertFalse(b.state.meta('import-active'))
+        self.assertFalse((b.profile / 'settings.json').exists())
+        self.remote.blobs[sha] = saved
+        b.run()
+        self.assertEqual(self.read(b, 'settings.json'), {'one': 1, 'two': 2})
+
+    def test_apply_failure_rolls_back_preceding_sources(self):
+        a, b = self.client('a'), self.client('b')
+        self.write(a, 'settings.json', {'one': 'before'})
+        a.run(); b.run()
+        self.write(a, 'settings.json', {'one': 'after'})
+        self.write(a, 'cam.json', {'wm': 'synthetic'})
+        a.run()
+        original = b.sources.changed
+        failed = [False]
+        def once(name, changes):
+            if not failed[0]:
+                failed[0] = True
+                raise OSError('synthetic disk failure')
+            original(name, changes)
+        b.sources.changed = once
+        with self.assertRaises(OSError): b.run()
+        self.assertEqual(self.read(b, 'settings.json'), {'one': 'before'})
+        b.sources.changed = original
+        b.run()
+        self.assertEqual(self.read(b, 'settings.json'), {'one': 'after'})
+
+    def test_downloads_are_metadata_without_jobs_or_paths(self):
+        a, b = self.client('a'), self.client('b')
+        self.write(a, 'download_jobs.json', [{'id': 'test', 'title': 'Saved video', 'file': 'C:/PRIVATE/example.mp4', 'path': 'PRIVATE', 'folder': 'PRIVATE', 'status': 'done'}])
+        a.run(); b.run()
+        self.assertFalse((b.profile / 'download_jobs.json').exists())
+        item = b.command({'op': 'downloads'})['items'][0]
+        self.assertEqual(item['title'], 'Saved video')
+        self.assertNotIn('PRIVATE', json.dumps(item))
+
+
+if __name__ == '__main__':
+    unittest.main()

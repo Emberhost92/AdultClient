@@ -82,7 +82,7 @@
     }
     subscribe(callback){this.listeners.add(callback);return()=>this.listeners.delete(callback);}
     subscribeMedia(callback){this.mediaListeners.add(callback);return()=>this.mediaListeners.delete(callback);}
-    mediaChanged(broadcast=true){for(const callback of this.mediaListeners){try{callback();}catch(error){this.notifyError?.(error);}}if(broadcast)this.channel?.postMessage({media:true});}
+    mediaChanged(broadcast=true){if(typeof root.CustomEvent==='function')root.dispatchEvent?.(new root.CustomEvent('adultclient-media-changed'));for(const callback of this.mediaListeners){try{callback();}catch(error){this.notifyError?.(error);}}if(broadcast)this.channel?.postMessage({media:true});}
     get(name,key){
       return new Promise((resolve,reject)=>{const tx=this.db.transaction(name),r=tx.objectStore(name).get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
     }

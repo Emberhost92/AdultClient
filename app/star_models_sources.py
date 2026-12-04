@@ -8,6 +8,8 @@ performer portraits are extracted here, not unrelated banners or scene stills.
 from __future__ import annotations
 
 import importlib.util
+import os
+import shutil
 import re
 import sys
 import threading
@@ -34,7 +36,10 @@ class ModelSources:
         self.script = (
             Path(script) if script else Path(__file__).resolve().parent.parent / "MediaScraper" / "models.py"
         )
-        self.session_dir = Path(session_dir) if session_dir else Path(__import__("os").environ["AH_PROFILE"]) / "source_sessions"
+        self.session_dir = Path(session_dir) if session_dir else Path(os.environ.get('AH_PROFILE') or Path(__file__).resolve().parent / 'profile') / 'source_sessions'
+        legacy = self.script.parent / '.auth' / 'models'
+        if session_dir is None and not self.session_dir.exists() and legacy.is_dir():
+            shutil.copytree(legacy, self.session_dir, ignore=shutil.ignore_patterns('*.log', '*.tmp', '__pycache__'))
         self.module = None
         self.cooldowns = {}
 

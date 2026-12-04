@@ -18,9 +18,9 @@ Eine Suche über mehrere oder alle verfügbaren Suchquellen, deine Lieblings-Cam
 | **Downloads & Offline** | Download sex videos from supported providers and play them locally. / Sexvideos unterstützter Anbieter herunterladen und lokal abspielen. |
 | **Design & Updates** | Tailor the interface to your needs: customize colours, fonts, language and appearance. Update the program and model data separately. / Passe die Oberfläche an deine Bedürfnisse an: Farben, Schriften, Sprache und Darstellung individuell gestalten. Programm und Modelldaten separat aktualisieren. |
 
-<p><strong>Get started / Für den Einstieg:</strong> <a href="https://github.com/Emberhost92/AdultClient/releases/download/v0.3.13-beta.1/AdultClient-0.3.13-beta.1-Windows.zip">Download program / Programm herunterladen</a> · <a href="https://github.com/Emberhost92/AdultClient/releases/tag/data-2026-10-22">Model data / Modelldaten</a> · <a href="#english">English guide</a> · <a href="#deutsch">Deutsche Anleitung</a></p>
+<p><strong>Get started / Für den Einstieg:</strong> <a href="https://github.com/Emberhost92/AdultClient/releases/download/v0.3.14-beta.1/AdultClient-0.3.14-beta.1-Windows.zip">Download program / Programm herunterladen</a> · <a href="https://github.com/Emberhost92/AdultClient/releases/tag/data-2026-10-22">Model data / Modelldaten</a> · <a href="#english">English guide</a> · <a href="#deutsch">Deutsche Anleitung</a></p>
 
-**Documentation checked / Dokumentation geprüft:** 28.11.2026 · Program / Programm 0.3.13-beta.1 · Data package / Datenpaket 2026-10-22. Counts refer to catalogue entries; the same person may have separate source profiles. / Gezählt sind Katalogeinträge; Quellprofile derselben Person können getrennt vorkommen.
+**Documentation checked / Dokumentation geprüft:** 04.12.2026 · Program / Programm 0.3.14-beta.1 · Data package / Datenpaket 2026-10-22. Counts refer to catalogue entries; the same person may have separate source profiles. / Gezählt sind Katalogeinträge; Quellprofile derselben Person können getrennt vorkommen.
 
 ## Features / Funktionen
 
@@ -316,16 +316,16 @@ Screenshots from version 0.3.1-beta.1. / Screenshots aus Version 0.3.1-beta.1.
 
 ## Downloads
 
-**Current program version / Aktuelle Programmversion: 0.3.13-beta.1**  
+**Current program version / Aktuelle Programmversion: 0.3.14-beta.1**  
 **Model data / Modelldaten: 2026-10-22**
 
 | Download | Contents / Inhalt | Size / Größe |
 | --- | --- | --- |
-| **[Windows.zip](https://github.com/Emberhost92/AdultClient/releases/download/v0.3.13-beta.1/AdultClient-0.3.13-beta.1-Windows.zip)** | Program only / Nur das Programm | 43.5 MB / 43,5 MB |
+| **[Windows.zip](https://github.com/Emberhost92/AdultClient/releases/download/v0.3.14-beta.1/AdultClient-0.3.14-beta.1-Windows.zip)** | Program only / Nur das Programm | 47.8 MB / 47,8 MB |
 | **[star-data.sqlite3.gz](https://github.com/Emberhost92/AdultClient/releases/download/data-2026-10-22/star-data.sqlite3.gz)** | Separate model data package / Separates Modelldatenpaket | 678.8 MB / 678,8 MB |
 | **[star-data.sqlite3.json](https://github.com/Emberhost92/AdultClient/releases/download/data-2026-10-22/star-data.sqlite3.json)** | Data package metadata and checksum / Beschreibung und Prüfsumme des Datenpakets | less than / kleiner als 1 KB |
 
-[All releases / Alle Veröffentlichungen](https://github.com/Emberhost92/AdultClient/releases) · [Current program release / Aktuelles Programm-Release](https://github.com/Emberhost92/AdultClient/releases/tag/v0.3.13-beta.1) · [Model data release / Modelldaten-Release](https://github.com/Emberhost92/AdultClient/releases/tag/data-2026-10-22)
+[All releases / Alle Veröffentlichungen](https://github.com/Emberhost92/AdultClient/releases) · [Current program release / Aktuelles Programm-Release](https://github.com/Emberhost92/AdultClient/releases/tag/v0.3.14-beta.1) · [Model data release / Modelldaten-Release](https://github.com/Emberhost92/AdultClient/releases/tag/data-2026-10-22)
 
 </details>
 
@@ -364,7 +364,7 @@ The affected area also appears in the title. / Der betroffene Bereich steht zus�
 
 ### 2. Install the current program
 
-1. Download **[AdultClient-0.3.13-beta.1-Windows.zip](https://github.com/Emberhost92/AdultClient/releases/download/v0.3.13-beta.1/AdultClient-0.3.13-beta.1-Windows.zip)** (43.5 MB).
+1. Download **[AdultClient-0.3.14-beta.1-Windows.zip](https://github.com/Emberhost92/AdultClient/releases/download/v0.3.14-beta.1/AdultClient-0.3.14-beta.1-Windows.zip)** (47.8 MB).
 2. In Windows File Explorer, right-click the ZIP file and choose **Extract All…**.
 3. Open the fully extracted application folder and double-click **`AdultClient.exe`**.
 4. The interface opens in your default browser. Choose **Deutsch / English** in the sidebar as needed.
@@ -457,7 +457,7 @@ If the interface does not open, first check that the ZIP was fully extracted and
 
 ### 2. Aktuelles Programm installieren
 
-1. Lade **[AdultClient-0.3.13-beta.1-Windows.zip](https://github.com/Emberhost92/AdultClient/releases/download/v0.3.13-beta.1/AdultClient-0.3.13-beta.1-Windows.zip)** herunter (43,5 MB).
+1. Lade **[AdultClient-0.3.14-beta.1-Windows.zip](https://github.com/Emberhost92/AdultClient/releases/download/v0.3.14-beta.1/AdultClient-0.3.14-beta.1-Windows.zip)** herunter (47,8 MB).
 2. Klicke im Windows-Explorer mit der rechten Maustaste auf die ZIP-Datei und wähle **Alle extrahieren…**.
 3. Öffne den vollständig entpackten Programmordner und starte **`AdultClient.exe`** per Doppelklick.
 4. Die Oberfläche öffnet sich im Standardbrowser. Links im Menü kannst du über **Deutsch / English** die Sprache wechseln.
@@ -541,3 +541,12 @@ Wenn sich die Oberfläche nicht öffnet: Prüfe zuerst, ob die ZIP vollständig 
 **Deutsch:** In Adult Client und die dafür benötigten Tools sind viel Zeit, Arbeit und auch eigenes Geld geflossen. Vielen Dank an alle, die das Projekt begleiten – mit hilfreichem Feedback, netten Kommentaren oder freiwilliger Unterstützung. Jeder Beitrag ist willkommen, unabhängig von seiner Höhe. Freiwillige Spenden über [Ko-fi](https://ko-fi.com/benchler) sind herzlich willkommen. Die Nutzung von Adult Client ist nicht an eine Unterstützung gebunden.
 
 **English:** Developing Adult Client has taken time, effort and personal funds, including the tools used along the way. Thank you to everyone supporting the project through helpful feedback, kind comments or voluntary contributions. Every contribution is appreciated, regardless of its size. Voluntary donations via [Ko-fi](https://ko-fi.com/benchler) are very welcome. Using Adult Client does not depend on making a contribution.
+
+
+## Private synchronization / Private Synchronisierung
+
+In **Settings → Synchronization / Einstellungen → Synchronisierung**, connect your PCs once to the private data repository. Favorites, notes, settings, model data, images and saved provider credentials are encrypted before transfer. Downloaded videos and recordings stay on their original PC; their metadata can be synchronized. Provider sessions can still expire.
+
+**Deutsch:** Auf dem ersten PC den privaten Abgleich verbinden und „Schlüssel für PC 2 anzeigen“ wählen. Auf dem zweiten PC einmal den GitHub-Zugang und denselben Übertragungsschlüssel eintragen. Danach erfolgt der Abgleich automatisch, solange AdultClient läuft. Browserdaten werden bei geöffneter Oberfläche übernommen; laufende Videos haben Vorrang.
+
+**[Windows-Komplett.zip – Programm mit Modelldaten / program with model data](https://github.com/Emberhost92/AdultClient/releases/download/v0.3.14-beta.1/AdultClient-0.3.14-beta.1-Windows-Komplett.zip)**

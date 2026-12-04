@@ -20,6 +20,7 @@
     assetURL = (file) => "/api/design-asset?file=" + encodeURIComponent(file),
     roles = ["body", "headings", "navigation", "controls", "cards", "brand"];
   const categories = [
+    ["sync", "Synchronisierung", "Privater GitHub-Abgleich zwischen deinen PCs"],
     ["look", "Farben & Schriften", "Farben, Schriftarten, Lesbarkeit"],
     ["brand", "Logo & Hintergrund", "Eigener Name, Logos, Bilder und Flächen"],
     ["menu", "Navigation & Start", "Menüpunkte, Reihenfolge und Startseite"],
@@ -505,6 +506,7 @@
       left.append(this.previewBox);
       layout.append(left, content);
       host.prepend(header, this.message, this.results, layout);
+      root.AdultClientSync?.mount(this.panels.sync).catch(error => {this.panels.sync.textContent = error.message;});
       // Group the original controls without changing their IDs, actions or stored values.
       this.moveLegacy("home", this.panels.menu, "Startseite");
       this.moveLegacy("play", this.panels.lists, "Wiedergabe");

@@ -9,10 +9,13 @@ import threading
 import time
 import uuid
 
+from account_vault import Vault
+
 
 class AccountHub:
     def __init__(self, backend):
         self.b = backend
+        self.vault = Vault(backend['PROFILE'])
         self.path = os.path.join(backend['PROFILE'], 'cam_user_snapshots.json')
         self.lock = threading.RLock()
         self.jobs = {}
@@ -27,7 +30,7 @@ class AccountHub:
 
     def public(self):
         with self.lock:
-            return {'ok': True, 'connections': self.b['_cam_account_public'](), **copy.deepcopy(self.data)}
+            return {'ok': True, 'connections': self.b['_cam_account_public'](), 'credentials': self.vault.public(), **copy.deepcopy(self.data)}
 
     @staticmethod
     def signature(library):
@@ -166,7 +169,9 @@ class AccountHub:
     def statistics(self, body):
         if body.get('site') != 'chaturbate':
             raise ValueError('Für diesen Anbieter ist keine verifizierte offizielle Statistik-Schnittstelle angebunden. Lokale Nutzung und Following sind separat verfügbar.')
-        user, token = str(body.get('username') or '').strip(), str(body.get('token') or '').strip()
+        saved = self.vault.get('chaturbate:statistics')
+        user = str(body.get('username') or saved.get('username') or '').strip()
+        token = str(body.get('token') or (saved.get('token') if user.lower() == str(saved.get('username') or '').lower() else '') or '').strip()
         if not re.fullmatch(r'[A-Za-z0-9_-]{2,40}', user) or not re.fullmatch(r'[A-Za-z0-9]{24}',token):
             raise ValueError('Bitte den Benutzernamen und den 24-stelligen offiziellen Statistikschlüssel angeben. Ein Events-API-Link ist kein Statistikschlüssel.')
         url = 'https://chaturbate.com/statsapi/?'+self.b['urllib'].parse.urlencode({'username':user,'token':token})
@@ -194,6 +199,7 @@ class AccountHub:
                 raise ValueError('Ungültige Kontostatistik von der Quelle.')
             values[field]=number
         values['last_broadcast']=str(source.get('last_broadcast'))[:100] if source.get('last_broadcast') not in (None,-1,'-1','') else None
+        self.vault.put('chaturbate:statistics', username=user, token=token)
         snapshot={'id':uuid.uuid4().hex,'site':'chaturbate','user':user,'at':int(time.time()*1000),'source':'https://chaturbate.com/statsapi/','values':values}
         with self.lock:
             key='chaturbate:'+user
@@ -215,6 +221,9 @@ class AccountHub:
             if op=='preview':return self.import_preview(body)
             if op=='commit':return self.import_commit(body)
             if op=='stats':return self.statistics(body)
+            if op=='forget-statistics':
+                self.vault.remove('chaturbate:statistics')
+                return {'ok':True}
             if op=='cancel':
                 with self.lock:
                     job=self.jobs.get(str(body.get('requestId') or ''))

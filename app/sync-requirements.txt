@@ -1,0 +1,4 @@
+# Windows x64 / Python 3.14; bundled in the portable distribution.
+cryptography==51.0.1
+cffi==2.1.1
+pycparser==3.12

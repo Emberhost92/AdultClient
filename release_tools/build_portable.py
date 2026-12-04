@@ -15,7 +15,7 @@ import zipfile
 HERE=Path(__file__).resolve().parent
 WORKSPACE=HERE.parent
 APP=WORKSPACE/'AdultHideoutWeb'
-VERSION='0.3.13-beta.1'
+VERSION='0.3.14-beta.1'
 
 
 def copy_tree(source,target):
@@ -34,7 +34,7 @@ def build(output,include_models=True):
     shutil.copy2(WORKSPACE/'MediaScraper'/'models.py',output/'MediaScraper'/'models.py')
     # All sources required to recreate this binary distribution are included.
     copy_tree(HERE,output/'build-source')
-    for name in ('README.md','STAR_FINDER.md','MEDIA_LIBRARY.md','MULTICAM.md'):
+    for name in ('README.md','sync-requirements.txt','STAR_FINDER.md','MEDIA_LIBRARY.md','MULTICAM.md'):
         shutil.copy2(APP/name,output/'app'/name)
     installed=Path(os.environ['APPDATA'])/'Kodi'/'addons'/'plugin.video.adulthideout'
     for source in installed.rglob('*'):
@@ -55,7 +55,7 @@ def build(output,include_models=True):
             if source.is_file() and source.suffix=='.py':z.write(source,rel.as_posix())
     (output/'runtime'/'python314._pth').write_text('python314.zip\n.\nDLLs\nLib/site-packages\n../app\n../addon\nimport site\n',encoding='utf-8')
     packages=output/'runtime'/'Lib'/'site-packages';packages.mkdir(parents=True)
-    for distribution in ('requests','urllib3','certifi','charset-normalizer','idna','beautifulsoup4','soupsieve','typing-extensions','pillow'):
+    for distribution in ('requests','urllib3','certifi','charset-normalizer','idna','beautifulsoup4','soupsieve','typing-extensions','pillow','cryptography','cffi','pycparser'):
         dist=importlib.metadata.distribution(distribution)
         for rel in dist.files or []:
             if '..' in rel.parts or '__pycache__' in rel.parts or rel.suffix=='.pyc':continue

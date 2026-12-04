@@ -12407,9 +12407,9 @@ def _cam_session_store(site, user, jar):
         cookies = []
         for cookie in jar:
             value = str(cookie.value or "")
-            if not cookie.name or not value or len(value) > 8000 or len(cookies) >= 16:
+            if not cookie.name or not value or len(value) > 8000 or len(cookies) >= 256:
                 continue
-            cookies.append({"name": str(cookie.name)[:80], "value": value, "domain": str(cookie.domain or "")[:120], "path": str(cookie.path or "/")[:80]})
+            cookies.append({"name": str(cookie.name)[:80], "value": value, "domain": str(cookie.domain or "")[:120], "path": str(cookie.path or "/")[:80], "expires": cookie.expires, "secure": cookie.secure, "discard": cookie.discard, "rest": cookie._rest, "domain_specified": cookie.domain_specified, "domain_initial_dot": cookie.domain_initial_dot, "path_specified": cookie.path_specified})
         data = _cam_sessions()
         data[site] = {"user": str(user or "")[:80], "cookies": cookies, "at": int(time.time())}
         _cam_json_write(CAM_SESSION, data)
@@ -12445,8 +12445,8 @@ def _cam_jar(site):
             continue
         try:
             jar.set_cookie(http.cookiejar.Cookie(
-                0, name[:80], value, None, False, domain[:120], bool(domain), domain.startswith("."),
-                path[:80], True, False, None, True, None, None, {},
+                0, name[:80], value, None, False, domain[:120], bool(item.get("domain_specified", bool(domain))), bool(item.get("domain_initial_dot", domain.startswith("."))),
+                path[:80], bool(item.get("path_specified", True)), bool(item.get("secure", False)), item.get("expires"), bool(item.get("discard", True)), None, None, item.get("rest") or {},
             ))
         except Exception:
             continue
@@ -12503,6 +12503,11 @@ def _cam_login_fields(body):
     site = _cam_site(body.get("site"))
     user = str(body.get("username") or "").strip()
     password = str(body.get("password") or "")
+    if not password and site:
+        from account_vault import Vault
+        stored = Vault(PROFILE).get(site + ":login")
+        if str(stored.get("username") or "").lower() == user.lower():
+            password = str(stored.get("password") or "")
     if not site or not re.fullmatch(r"[A-Za-z0-9._@+\-]{2,80}", user) or not password or len(password) > 200 or "\x00" in password:
         return "", "", ""
     return site, user, password
@@ -13389,6 +13394,8 @@ def cam_account_post(raw):
         saved, error = logins[site](user, password)
     if error:
         return {"ok": False, "error": error}
+    from account_vault import Vault
+    Vault(PROFILE).put(site + ":login", username=saved, password=password)
     return {"ok": True, "user": saved, "accounts": _cam_account_public()}
 
 
@@ -14258,6 +14265,19 @@ def _multitube_resolver():
         return _multitube_service
 
 
+_github_sync_integration = None
+_github_sync_lock = threading.Lock()
+
+
+def _github_sync():
+    global _github_sync_integration
+    with _github_sync_lock:
+        if _github_sync_integration is None:
+            from sync_server import Integration
+            _github_sync_integration = Integration(globals())
+        return _github_sync_integration
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         return
@@ -14301,6 +14321,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/api/github-sync":
+            _github_sync().handle(self, "GET")
+            return
         if parsed.path in ("/api/multitube/resolve", "/api/multitube/link"):
             if not _cam_user_request_allowed(self.headers):
                 self._send(403, json.dumps({"ok": False, "error": "Multitube ist nur über die lokale Oberfläche erreichbar."}), "application/json", -1)
@@ -14401,7 +14424,7 @@ class Handler(BaseHTTPRequestHandler):
             with open(page, "r", encoding="utf-8") as handle:
                 self._send(200, handle.read())
             return
-        if parsed.path in ("/static/offline_videos.js", "/static/offline_videos.css", "/static/hls.min.js", "/static/brand_gold.css", "/static/live_cam_domain.js", "/static/live_cam_store.js", "/static/live_cam_studio.js", "/static/live_cam_studio.css", "/static/live_cam_single_domain.js", "/static/live_cam_single.js", "/static/live_cam_single.css", "/static/live_cam_gallery.js", "/static/live_cam_media_domain.js", "/static/live_cam_media_browser.js", "/static/live_cam_media.js", "/static/live_cam_notifications.js", "/static/live_cam_notifications.css", "/static/live_cam_gallery.css", "/static/live_cam_user.js", "/static/live_cam_user.css", "/static/live_cam_analytics.js", "/static/live_cam_statistics.js", "/static/live_cam_statistics_domain.js", "/static/live_cam_statistics_recorder.js", "/static/live_cam_statistics.css", "/static/live_cam_groups.js", "/static/live_cam_remembered.js", "/static/live_cam_following.js", "/static/live_cam_following.css", "/static/live_cam_discover.js", "/static/live_cam_discover_domain.js", "/static/live_cam_discover.css", "/static/live_cam_groups.css", "/static/live_cam_groups_domain.js", "/static/live_cam_models.js", "/static/live_cam_models.css", "/static/live_cam_models_domain.js", "/static/media_library.js", "/static/media_library.css", "/static/multitube.css", "/static/multitube_domain.js", "/static/multitube_store.js", "/static/multitube.js", "/static/settings_studio.css", "/static/settings_studio.js", "/static/settings_domain.js", "/static/settings_schema.json", "/static/tube_profile.css", "/static/tube_profile_domain.js", "/static/tube_profile.js", "/static/tube_consumption.js", "/static/tube_player.js", "/static/tube_insights_domain.js"):
+        if parsed.path in ("/static/offline_videos.js", "/static/offline_videos.css", "/static/hls.min.js", "/static/brand_gold.css", "/static/live_cam_domain.js", "/static/live_cam_store.js", "/static/live_cam_studio.js", "/static/live_cam_studio.css", "/static/live_cam_single_domain.js", "/static/live_cam_single.js", "/static/live_cam_single.css", "/static/live_cam_gallery.js", "/static/live_cam_media_domain.js", "/static/live_cam_media_browser.js", "/static/live_cam_media.js", "/static/live_cam_notifications.js", "/static/live_cam_notifications.css", "/static/live_cam_gallery.css", "/static/live_cam_user.js", "/static/live_cam_user.css", "/static/live_cam_analytics.js", "/static/live_cam_statistics.js", "/static/live_cam_statistics_domain.js", "/static/live_cam_statistics_recorder.js", "/static/live_cam_statistics.css", "/static/live_cam_groups.js", "/static/live_cam_remembered.js", "/static/live_cam_following.js", "/static/live_cam_following.css", "/static/live_cam_discover.js", "/static/live_cam_discover_domain.js", "/static/live_cam_discover.css", "/static/live_cam_groups.css", "/static/live_cam_groups_domain.js", "/static/live_cam_models.js", "/static/live_cam_models.css", "/static/live_cam_models_domain.js", "/static/media_library.js", "/static/media_library.css", "/static/multitube.css", "/static/multitube_domain.js", "/static/multitube_store.js", "/static/multitube.js", "/static/settings_studio.css", "/static/settings_studio.js", "/static/github_sync.js", "/static/settings_domain.js", "/static/settings_schema.json", "/static/tube_profile.css", "/static/tube_profile_domain.js", "/static/tube_profile.js", "/static/tube_consumption.js", "/static/tube_player.js", "/static/tube_insights_domain.js"):
             filename = os.path.join(ROOT, "static", parsed.path.rsplit("/", 1)[-1])
             with open(filename, "r", encoding="utf-8") as handle:
                 self._send(200, handle.read(), "text/css; charset=utf-8" if filename.endswith(".css") else "application/json; charset=utf-8" if filename.endswith(".json") else "text/javascript; charset=utf-8", -1)
@@ -14660,6 +14683,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/api/github-sync":
+            _github_sync().handle(self, "POST")
+            return
         if parsed.path == "/api/multitube/cancel":
             if not _cam_user_request_allowed(self.headers):
                 self._send(403, '{"ok":false}', "application/json", -1)
@@ -15344,9 +15370,12 @@ def main():
     babe_sync_start()
     _star_service().boxes.start()
     _star_service().library.start()
+    _github_sync().sync.start()
     try:
         api.serve_forever()
     finally:
+        if _github_sync_integration is not None:
+            _github_sync_integration.sync.close()
         if _cam_library_sync_service is not None:
             _cam_library_sync_service.close()
 

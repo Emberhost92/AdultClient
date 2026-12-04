@@ -141,3 +141,34 @@ Modelldatentabellen. HTTP-Anfragecaches, Benutzerkonfigurationen und Sitzungen
 werden nicht kopiert. Das Quelldatenbankprofil wird ausschließlich gelesen.
 Die Quellkopie und der Datenbankexport sind getrennte Downloadartefakte, damit
 Programmupdates keinen erneuten Download der großen Modelldatenbank erfordern.
+
+
+## Privater Abgleich zwischen PCs
+
+Unter **Einstellungen → Synchronisierung** werden Favoriten, Notizen, Gruppen,
+Modeldaten, Einstellungen, Bilder und gespeicherte Anbieterzugänge mit dem
+privaten Repository `Emberhost92/AdultClient-Daten` abgeglichen. Stripchat- und
+Chaturbate-Sitzungen sowie separat gespeicherte API-Schlüssel sind eingeschlossen.
+Heruntergeladene Videos und Videoaufnahmen bleiben lokal; ihre Einträge werden
+als Angaben ohne Videodatei übertragen. Lokale Ordner und laufende Jobs bleiben
+auf dem ursprünglichen PC.
+
+Auf dem ersten PC einmal einen GitHub-Zugangsschlüssel mit Lese-/Schreibzugriff
+auf den Inhalt dieses privaten Repositorys eintragen. Danach **Schlüssel für PC 2
+anzeigen** wählen. Auf PC 2 denselben Übertragungsschlüssel und einen passenden
+GitHub-Zugang eintragen. Beides bleibt lokal unter dem Windows-Konto gespeichert;
+die Nutzdaten werden vor der Übertragung verschlüsselt. Den Übertragungsschlüssel
+für die Einrichtung weiterer PCs aufbewahren. Nicht in öffentliche Fehlermeldungen
+oder in das öffentliche Programmrepository kopieren.
+
+Der erste Abgleich einer großen Modeldatenbank dauert länger. Danach werden
+Änderungen inkrementell übertragen. **Jetzt abgleichen**, **Pause / Fortsetzen**
+und der Zeitpunkt des letzten erfolgreichen Abgleichs stehen in derselben Ansicht.
+Browserdaten warten während laufender Videos auf eine Wiedergabepause und werden
+dann ohne Neuladen laufender Player übernommen. Der Browser muss dafür geöffnet
+sein. Gleichzeitige widersprüchliche Änderungen werden unter **Konflikte ansehen**
+aufbewahrt. Abgelaufene Anbieter-Sitzungen oder zusätzliche Anbieterprüfungen
+können weiterhin eine erneute Anmeldung verlangen.
+
+Für einen Start direkt aus dem Quellcode die zusätzlichen Pakete aus
+`sync-requirements.txt` installieren; die portable Ausgabe enthält sie bereits.

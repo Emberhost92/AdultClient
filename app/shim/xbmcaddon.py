@@ -1,5 +1,8 @@
 import json
 import os
+import threading
+
+_lock = threading.RLock()
 
 _ADDON_PATH = os.environ.get("AH_ADDON", "")
 _PROFILE = os.environ.get("AH_PROFILE", "")
@@ -24,8 +27,8 @@ def _save():
     if not _SETTINGS_PATH:
         return
     os.makedirs(os.path.dirname(_SETTINGS_PATH), exist_ok=True)
-    with open(_SETTINGS_PATH, "w", encoding="utf-8") as handle:
-        json.dump(_load(), handle, ensure_ascii=False, indent=2)
+    from account_vault import atomic, canonical
+    atomic(_SETTINGS_PATH, canonical(_load()))
 
 
 class Addon:
@@ -53,11 +56,13 @@ class Addon:
         return ""
 
     def getSetting(self, key):
-        return str(_load().get(key, ""))
+        with _lock:
+            return str(_load().get(key, ""))
 
     def setSetting(self, key, value):
-        _load()[str(key)] = "" if value is None else str(value)
-        _save()
+        with _lock:
+            _load()[str(key)] = "" if value is None else str(value)
+            _save()
 
     def getSettingBool(self, key):
         return self.getSetting(key).lower() == "true"
