@@ -1,6 +1,7 @@
 """Private encrypted GitHub synchronization. Credentials never enter public builds."""
 import base64
 import contextlib
+import copy
 import hashlib
 import json
 import os
@@ -16,11 +17,46 @@ import uuid
 import zlib
 
 from account_vault import Vault, atomic, canonical, protect
-from sync_sources import ProfileSources
+from sync_sources import ProfileSources, canonical_session
 
 REPO = 'Emberhost92/AdultClient-Daten'
 MAX_CHUNK = 8 * 1024 * 1024
 ABSENT = object()
+SESSION_PREFIX = 'file/cam_sessions.json/'
+
+
+def merge_session(base, local, remote, conflicts):
+    base, local, remote = (canonical_session(v) if isinstance(v, dict) else v for v in (base, local, remote))
+    def identity(value):
+        return {k: v for k, v in value.items() if k != 'at'} if isinstance(value, dict) else value
+    if identity(local) == identity(remote):
+        if isinstance(local, dict):
+            combined = dict(local)
+            combined['at'] = max(local.get('at') or 0, remote.get('at') or 0)
+            return combined
+        return local
+    if identity(local) == identity(base):
+        return remote
+    if identity(remote) == identity(base):
+        return local
+    conflicts.append({'path': '', 'local': None if local is ABSENT else local,
+                      'remote': None if remote is ABSENT else remote})
+    return local
+
+
+def legacy_session_field(rows, key, value):
+    from urllib.parse import unquote
+    suffix = key[len(SESSION_PREFIX):]
+    if '/' not in suffix:
+        return
+    site, field = map(unquote, suffix.split('/', 1))
+    if not field:
+        return
+    row = rows.setdefault(site, {})
+    if value is None:
+        row.pop(field, None)
+    else:
+        row[field] = value
 
 
 class SyncError(Exception):
@@ -459,7 +495,10 @@ class Sync:
                 current = self.state.db.execute('SELECT value,base FROM entries WHERE key=?', (key,)).fetchone()
                 self.state.db.execute('INSERT INTO undo VALUES(?,?,?)', (key, current[0] if current else None, current[1] if current else None))
                 conflicts = []
-                value = merge(self.state.unpack(old) if old is not None else ABSENT, self.state.get(key), self.state.unpack(selected), conflicts, context=key)
+                if key.startswith(SESSION_PREFIX):
+                    value = merge_session(self.state.unpack(old) if old is not None else ABSENT, self.state.get(key), self.state.unpack(selected), conflicts)
+                else:
+                    value = merge(self.state.unpack(old) if old is not None else ABSENT, self.state.get(key), self.state.unpack(selected), conflicts, context=key)
                 self.state.set(key, value)
                 self.state.db.execute('UPDATE pending SET value=? WHERE key=?', (self.state.pack(value), key))
                 for detail in conflicts:
@@ -478,9 +517,14 @@ class Sync:
         self.state.flush()
         parent, tree, remote_sha = transport.head()
         remote = self.unpack(transport.blob(remote_sha), 'manifest') if remote_sha else {'format': 1, 'parts': {}}
-        if remote.get('format') != 1 or not isinstance(remote.get('parts'), dict):
+        if remote.get('format') not in (1, 2) or not isinstance(remote.get('parts'), dict):
             raise SyncError('Die entfernten Daten benötigen eine andere AdultClient-Version.')
         known = self.state.meta('remote-parts', {})
+        legacy_base = {}
+        if remote.get('format') == 1:
+            for key, raw in self.state.db.execute('SELECT key,base FROM entries WHERE key>=? AND key<? AND base IS NOT NULL', (SESSION_PREFIX, SESSION_PREFIX+'\uffff')):
+                legacy_session_field(legacy_base, key, self.state.unpack(raw))
+        legacy_remote = copy.deepcopy(legacy_base)
         self.state.db.execute('DELETE FROM undo')
         self.state.set_meta('sources-applying', False)
         self.state.set_meta('import-active', True)
@@ -501,6 +545,11 @@ class Sync:
                         raise SyncError('Ein Datensatz liegt im falschen Datenteil.')
                     row = self.state.db.execute('SELECT value,base FROM entries WHERE key=?', (key,)).fetchone()
                     self.state.db.execute('INSERT OR IGNORE INTO undo VALUES(?,?,?)', (key, row[0] if row else None, row[1] if row else None))
+                    if remote.get('format') == 1 and key.startswith(SESSION_PREFIX):
+                        legacy_session_field(legacy_remote, key, incoming)
+                        self.state.set(key, None)
+                        self.state.db.execute('UPDATE entries SET base=? WHERE key=?', (self.state.pack(incoming), key))
+                        continue
                     local = self.state.unpack(row[0]) if row else ABSENT
                     base = self.state.unpack(row[1]) if row and row[1] is not None else ABSENT
                     conflicts = []
@@ -515,6 +564,8 @@ class Sync:
                     # independent fields to splice into a potentially invalid login.
                     if public_seed:
                         value = incoming
+                    elif key.startswith(SESSION_PREFIX) and '/' not in key[len(SESSION_PREFIX):]:
+                        value = merge_session(base, local, incoming, conflicts)
                     elif key.startswith(('secret/', 'file/cam_sessions.json/')) and local != incoming and base != local and base != incoming and local is not ABSENT:
                         conflicts.append({'path': '', 'local': local, 'remote': incoming})
                         value = local
@@ -537,6 +588,26 @@ class Sync:
                     # Baseline tracks the remote fact, even for an unresolved conflict.
                     self.state.db.execute('UPDATE entries SET base=? WHERE key=?', (self.state.pack(incoming, private=not key.startswith('db/')), key))
             self.state.flush()
+        if remote.get('format') == 1:
+            for site in set(legacy_base) | set(legacy_remote):
+                key = SESSION_PREFIX + site
+                row = self.state.db.execute('SELECT value,base FROM entries WHERE key=?', (key,)).fetchone()
+                self.state.db.execute('INSERT OR IGNORE INTO undo VALUES(?,?,?)', (key, row[0] if row else None, row[1] if row else None))
+                local = self.state.unpack(row[0]) if row else ABSENT
+                base = self.state.unpack(row[1]) if row and row[1] is not None else canonical_session(legacy_base[site]) if site in legacy_base else ABSENT
+                incoming = canonical_session(legacy_remote.get(site))
+                conflicts = []
+                value = merge_session(base, local, incoming, conflicts)
+                if value is ABSENT:
+                    value = None
+                for detail in conflicts:
+                    ident = hashlib.sha256(canonical([key, detail])).hexdigest()
+                    self.state.db.execute('INSERT OR IGNORE INTO conflicts VALUES(?,?,?)', (ident, key, self.state.pack(detail)))
+                    self.state.set('conflict/' + ident, {'key': key, 'details': detail})
+                if local is ABSENT or local != value:
+                    self.state.db.execute('INSERT OR REPLACE INTO pending VALUES(?,?,?)', (key, row[0] if row else None, self.state.pack(value)))
+                self.state.set(key, value)
+                self.state.db.execute('UPDATE entries SET base=? WHERE key=?', (self.state.pack(incoming), key))
         # Persist an undo journal before changing any live source. Browser
         # changes stay staged until their validated bridge acknowledges them.
         self.state.set_meta('import-active', True)
@@ -576,7 +647,7 @@ class Sync:
             self.progress = int((index + 1) * 100 / max(1, len(dirty_parts)))
         if dirty_parts:
             counts = dict(self.state.db.execute("SELECT substr(key,1,instr(key,'/')-1),count(*) FROM entries GROUP BY 1"))
-            manifest = {'format': 1, 'parts': parts, 'counts': counts, 'device': self.state.meta('device'), 'updated': time.time()}
+            manifest = {'format': 2, 'minimum_program': '0.3.14-beta.2', 'parts': parts, 'counts': counts, 'device': self.state.meta('device'), 'updated': time.time()}
             transport.commit(parent, tree, self.packet(manifest, 'manifest'), uploaded)
         self.state.db.execute('UPDATE entries SET base=value,dirty=0 WHERE dirty=1')
         self.state.set_meta('remote-parts', parts)

@@ -49,6 +49,26 @@ def qi(name):
     return '"' + name.replace('"', '""') + '"'
 
 
+def canonical_session(value):
+    if not value:
+        return None
+    result = dict(value)
+    cookies = []
+    for raw in result.get('cookies', []):
+        cookie = dict(raw)
+        domain = str(cookie.get('domain') or '')
+        cookie.setdefault('expires', None)
+        cookie.setdefault('secure', False)
+        cookie.setdefault('discard', True)
+        cookie.setdefault('rest', {})
+        cookie.setdefault('domain_specified', bool(domain))
+        cookie.setdefault('domain_initial_dot', domain.startswith('.'))
+        cookie.setdefault('path_specified', True)
+        cookies.append(cookie)
+    result['cookies'] = sorted(cookies, key=lambda c: (c.get('domain', ''), c.get('path', '/'), c.get('name', '')))
+    return result
+
+
 class ProfileSources:
     def __init__(self, profile, state, lock_for=None, changed=None, throttle=None):
         self.profile = Path(profile).resolve()
@@ -72,7 +92,8 @@ class ProfileSources:
             path = self.profile / name
             stamp = [path.stat().st_mtime_ns, path.stat().st_size] if path.exists() else None
             previous = self.meta('stamp:' + name)
-            if stamp == previous:
+            migrate_sessions = name == 'cam_sessions.json' and self.meta('session-adapter', 1) != 2
+            if stamp == previous and not migrate_sessions:
                 continue
             # A writer still replacing its file will be retried on the next pass.
             with self.lock_for(name):
@@ -84,7 +105,9 @@ class ProfileSources:
             for key, value in raw.items():
                 if key in LOCAL_FIELDS:
                     continue
-                if isinstance(value, dict):
+                if name == 'cam_sessions.json':
+                    entries[prefix + quote(key, safe='')] = canonical_session(value)
+                elif isinstance(value, dict):
                     for child, payload in value.items():
                         entries[prefix + quote(key, safe='') + '/' + quote(str(child), safe='')] = portable(payload)
                     # Preserve empty sections as a distinct, non-overlapping document.
@@ -97,6 +120,8 @@ class ProfileSources:
             for key, value in entries.items():
                 self.state.set(key, value)
             self.state.set_meta('stamp:' + name, stamp)
+            if name == 'cam_sessions.json':
+                self.state.set_meta('session-adapter', 2)
             self.throttle()
         jobs_path = self.profile / 'download_jobs.json'
         if jobs_path.exists():

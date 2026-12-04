@@ -249,6 +249,56 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(sent[0][0], 200)
         self.assertIn('root.AdultClientSync', sent[0][1])
 
+    def test_simultaneous_account_switch_and_refresh_never_mix_user_and_cookies(self):
+        for site in ('chaturbate', 'stripchat'):
+            self.remote = Remote()
+            a, b = self.client('a-'+site), self.client('b-'+site)
+            def session(user, cookie, at):
+                return {'user': user, 'cookies': [{'name': 'sessionid', 'value': user+':'+cookie, 'domain': '.'+site+'.com', 'path': '/'}], 'at': at}
+            self.write(a, 'cam_sessions.json', {site: session('AccountA', 'one', 1)})
+            a.run(); b.run()
+            self.write(a, 'cam_sessions.json', {site: session('AccountB', 'new', 2)})
+            self.write(b, 'cam_sessions.json', {site: session('AccountA', 'renewed', 3)})
+            a.run(); b.run()
+            restored = self.read(b, 'cam_sessions.json')[site]
+            self.assertTrue(restored['cookies'][0]['value'].startswith(restored['user']+':'))
+
+    def test_same_account_timestamp_refresh_does_not_create_auth_conflicts(self):
+        a, b = self.client('a'), self.client('b')
+        original = {'user': 'AccountA', 'cookies': [{'name': 'sessionid', 'value': 'A', 'domain': '.stripchat.com', 'path': '/'}], 'at': 1}
+        self.write(a, 'cam_sessions.json', {'stripchat': original}); a.run(); b.run()
+        self.write(a, 'cam_sessions.json', {'stripchat': {**original, 'at': 2}})
+        self.write(b, 'cam_sessions.json', {'stripchat': {**original, 'at': 3}})
+        a.run(); b.run(); a.run()
+        self.assertFalse(a.command({'op': 'conflicts'})['items'])
+        self.assertFalse(b.command({'op': 'conflicts'})['items'])
+        self.assertEqual(self.read(a, 'cam_sessions.json')['stripchat']['at'], 3)
+
+    def test_legacy_remote_session_fields_migrate_as_one_identity(self):
+        a = self.client('a')
+        transport = Transport(self.remote)
+        prefix = 'file/cam_sessions.json/chaturbate/'
+        docs = {prefix+'user': 'AccountA', prefix+'cookies': [{'name': 'sessionid', 'value': 'AccountA:old', 'domain': '.chaturbate.com', 'path': '/'}], prefix+'at': 1, prefix: {}}
+        import hashlib
+        groups = {}
+        for key, value in docs.items():
+            groups.setdefault(hashlib.sha256(key.encode()).hexdigest()[:2], {})[key] = value
+        parts = {part: [transport.put_blob(a.packet(values, 'part:'+part))] for part, values in groups.items()}
+        self.remote.manifest = transport.put_blob(a.packet({'format': 1, 'parts': parts}, 'manifest'))
+        local = {'user': 'AccountB', 'cookies': [{'name': 'sessionid', 'value': 'AccountB:new', 'domain': '.chaturbate.com', 'path': '/'}], 'at': 2}
+        self.write(a, 'cam_sessions.json', {'chaturbate': local})
+        a.run()
+        restored = self.read(a, 'cam_sessions.json')['chaturbate']
+        self.assertEqual(restored['user'], 'AccountB')
+        self.assertTrue(restored['cookies'][0]['value'].startswith('AccountB:'))
+        self.assertEqual(a.unpack(self.remote.blobs[self.remote.manifest], 'manifest')['format'], 2)
+        conflict = a.command({'op': 'conflicts'})['items'][0]
+        a.command({'op': 'resolve', 'id': conflict['id'], 'choice': 'remote'})
+        a.run()
+        restored = self.read(a, 'cam_sessions.json')['chaturbate']
+        self.assertEqual(restored['user'], 'AccountA')
+        self.assertTrue(restored['cookies'][0]['value'].startswith('AccountA:'))
+
     def test_idle_sync_does_not_publish_again(self):
         a = self.client('a')
         self.write(a, 'settings.json', {'one': 1})
