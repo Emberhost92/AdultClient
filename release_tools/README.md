@@ -153,17 +153,22 @@ Heruntergeladene Videos und Videoaufnahmen bleiben lokal; ihre Einträge werden
 als Angaben ohne Videodatei übertragen. Lokale Ordner und laufende Jobs bleiben
 auf dem ursprünglichen PC.
 
-Auf dem ersten PC einmal einen GitHub-Zugangsschlüssel mit Lese-/Schreibzugriff
-auf den Inhalt dieses privaten Repositorys eintragen. Danach **Schlüssel für PC 2
-anzeigen** wählen. Auf PC 2 denselben Übertragungsschlüssel und einen passenden
-GitHub-Zugang eintragen. Beides bleibt lokal unter dem Windows-Konto gespeichert;
-die Nutzdaten werden vor der Übertragung verschlüsselt. Den Übertragungsschlüssel
-für die Einrichtung weiterer PCs aufbewahren. Nicht in öffentliche Fehlermeldungen
-oder in das öffentliche Programmrepository kopieren.
+Wenn auf dem ersten PC „Aktuell“ steht, ist er bereits eingerichtet. Wähle dort
+**Einrichtungsdatei für PC 2 speichern**. Nimm die Datei privat mit und wähle sie
+auf PC 2 unter **Einstellungen → Synchronisierung** aus. Mit **Gespeicherten
+GitHub-Zugang verwenden** übernimmt AdultClient eine für Git gespeicherte
+Anmeldung auf diesem PC. Falls dort noch kein Zugang vorliegt, führt
+**GitHub-Zugang eingeben** zur vorbereiteten GitHub-Seite. Dort nur
+`AdultClient-Daten` auswählen und den erstellten Zugang einmal einfügen.
+
+Die Datei enthält den Übertragungsschlüssel. Der GitHub-Zugang und die
+persönlichen Daten bleiben außerhalb der Datei. AdultClient prüft die Datei
+vor dem Verbinden und speichert die Verbindung danach unter dem Windows-Konto.
 
 Der erste Abgleich einer großen Modeldatenbank dauert länger. Danach werden
-Änderungen inkrementell übertragen. **Jetzt abgleichen**, **Pause / Fortsetzen**
-und der Zeitpunkt des letzten erfolgreichen Abgleichs stehen in derselben Ansicht.
+Änderungen inkrementell übertragen. Unter **Weitere Optionen** kannst du den
+Abgleich anstoßen, pausieren oder fortsetzen. Der letzte Abgleich steht direkt
+in der Ansicht.
 Browserdaten warten während laufender Videos auf eine Wiedergabepause und werden
 dann ohne Neuladen laufender Player übernommen. Der Browser muss dafür geöffnet
 sein. Gleichzeitige widersprüchliche Änderungen werden unter **Konflikte ansehen**

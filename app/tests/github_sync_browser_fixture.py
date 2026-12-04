@@ -10,12 +10,14 @@ from urllib.parse import urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from live_cam_browser_fixture import BrowserFixture
 from test_github_sync import Remote, Transport
+import github_sync
 from github_sync import Sync
 from star_store import StarStore
 
 
 def main():
     remote = Remote()
+    github_sync.saved_github_access = lambda: 'synthetic-github-login-on-this-pc'
     with tempfile.TemporaryDirectory(prefix='adultclient-sync-browser-') as folder:
         servers = []
         for index in range(2):

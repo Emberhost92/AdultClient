@@ -14,14 +14,13 @@ async function main(){
     await p.waitForFunction(()=>!!globalThis.AdultClientSync&&!!globalThis.LiveCamStore);
     await p.evaluate(async()=>{
       const store=new LiveCamStore();await store.open(LiveCamDomain.initial({}));store.close();
-      const host=document.createElement('main');host.id='sync-browser-test';document.body.append(host);await AdultClientSync.mount(host);
     });
+    await p.locator('nav button[data-id="settings"]').click();
+    await p.getByRole('tab',{name:'Synchronisierung',exact:true}).click();
+    await p.locator('#ds-panel-sync').getByRole('heading',{name:'Private GitHub-Synchronisierung'}).waitFor();
   }
   try{
     await mount(a,20808);await mount(b,20809);
-    await a.locator('nav button[data-id="settings"]').click();
-    await a.getByRole('tab',{name:'Synchronisierung',exact:true}).click();
-    await a.locator('#ds-panel-sync').getByRole('heading',{name:'Private GitHub-Synchronisierung'}).waitFor();
     await a.evaluate(()=>localStorage.setItem('ah-ui-language','en'));
     await a.evaluate(async()=>{
       const store=new LiveCamStore();await store.open(LiveCamDomain.initial({}));
@@ -30,19 +29,25 @@ async function main(){
       store.close();
     });
 
-    const root=a.locator('#sync-browser-test');
+    const root=a.locator('#ds-panel-sync');
+    await root.getByText('GitHub-Zugang eingeben',{exact:true}).click();
     await root.getByLabel('GitHub-Zugangsschlüssel',{exact:true}).fill('synthetic-github-token');
-    await root.getByRole('button',{name:'Verbinden',exact:true}).click();
+    await root.getByRole('button',{name:'Mit diesem GitHub-Zugang verbinden',exact:true}).click();
     await waitStatus(a,r=>r.connected&&!r.error);
-    const key=await a.evaluate(async()=>{const response=await fetch('/api/github-sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'key'})});const value=await response.json();return value.key;});assert.equal(key.length,44);
     await a.evaluate(()=>AdultClientSync.tick());
     await a.evaluate(()=>fetch('/api/github-sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'now'})}));
     await waitStatus(a,r=>!!r.lastSuccess);
-    const target=b.locator('#sync-browser-test');
-    await target.getByLabel('GitHub-Zugangsschlüssel',{exact:true}).fill('synthetic-github-token');
-    await target.getByLabel('Gemeinsamer Übertragungsschlüssel',{exact:true}).fill(key);
-    assert.equal(await target.getByLabel('Gemeinsamer Übertragungsschlüssel',{exact:true}).inputValue(),key);
-    await target.getByRole('button',{name:'Verbinden',exact:true}).click();
+    const pendingDownload=a.waitForEvent('download');
+    await root.getByRole('button',{name:'Einrichtungsdatei für PC 2 speichern',exact:true}).click();
+    const downloaded=await pendingDownload;
+    const file=await require('node:fs/promises').readFile(await downloaded.path());
+    const setup=JSON.parse(file);
+    assert.equal(setup.format,'adultclient-sync-device');
+    assert(!file.includes('synthetic-github-token'));
+    assert(!(await root.innerText()).includes(setup.key));
+    const target=b.locator('#ds-panel-sync');
+    await target.getByLabel('Einrichtungsdatei auswählen',{exact:true}).setInputFiles({name:downloaded.suggestedFilename(),mimeType:'application/json',buffer:file});
+    await target.getByRole('button',{name:'Gespeicherten GitHub-Zugang verwenden',exact:true}).click();
     await waitStatus(b,r=>!!r.lastSuccess);
     await b.evaluate(()=>AdultClientSync.tick());
     await b.waitForFunction(()=>localStorage.getItem('ah-ui-language')==='en');
@@ -59,10 +64,15 @@ async function main(){
     const image=await a.evaluate(async()=>{const value=await AdultClientSync.encode({blob:new Blob(['image'],{type:'image/png'}),video:new Blob(['VIDEO-BINARY-SENTINEL'],{type:'video/mp4'})});return value;});
     assert(image.blob.__ac_image__);assert.deepEqual(image.video,{__ac_video_local__:true});
     assert(!JSON.stringify(image).includes('VIDEO-BINARY-SENTINEL'));
-    const pause=await b.evaluate(async()=>(await(await fetch('/api/github-sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'pause',paused:true})})).json()));
-    assert(pause.paused);
+    await b.locator('nav button[data-id="settings"]').click();
+    await b.getByRole('tab',{name:'Synchronization',exact:true}).click();
+    await target.getByText('More options',{exact:true}).click();
+    await target.getByRole('button',{name:'Pause sync',exact:true}).click();
+    await waitStatus(b,r=>r.paused);
+    await target.getByRole('button',{name:'Resume sync',exact:true}).click();
+    await waitStatus(b,r=>!r.paused);
     assert.equal(errors.length,0,errors.join('\n'));
-    console.log('PASS: setup on two PCs, browser data, restart, pause, image/video boundary, no page errors.');
-  }catch(e){for(const p of [a,b])console.log(await p.evaluate(async()=>({bridgeError:AdultClientSync.lastError,language:localStorage.getItem('ah-ui-language'),status:await(await fetch('/api/github-sync')).json()})));throw e;}finally{await first.close();await second.close();await browser.close();fixture.kill();}
+    console.log('PASS: downloaded setup file on PC 1, imported with saved GitHub access on PC 2, browser data, restart, pause, images and video metadata.');
+  }catch(e){for(const p of [a,b])console.log(await p.evaluate(async()=>({bridgeError:AdultClientSync.lastError,language:localStorage.getItem('ah-ui-language'),panel:document.querySelector('#ds-panel-sync')?.innerText.slice(0,1200),status:await(await fetch('/api/github-sync')).json()})));throw e;}finally{await first.close();await second.close();await browser.close();fixture.kill();}
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

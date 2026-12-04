@@ -9,6 +9,7 @@ from pathlib import Path
 import secrets
 import shutil
 import sqlite3
+import subprocess
 import threading
 import time
 import urllib.error
@@ -20,6 +21,7 @@ from account_vault import Vault, atomic, canonical, protect
 from sync_sources import ProfileSources, canonical_session
 
 REPO = 'Emberhost92/AdultClient-Daten'
+SETUP_FORMAT = 'adultclient-sync-device'
 MAX_CHUNK = 8 * 1024 * 1024
 ABSENT = object()
 SESSION_PREFIX = 'file/cam_sessions.json/'
@@ -61,6 +63,42 @@ def legacy_session_field(rows, key, value):
 
 class SyncError(Exception):
     pass
+
+
+def transfer_key(value):
+    if isinstance(value, str):
+        value = value.strip()
+        if len(value) in (43, 44):
+            try:
+                raw = base64.b64decode(value + '=' * (-len(value) % 4), altchars=b'-_', validate=True)
+                if len(raw) == 32:
+                    return base64.urlsafe_b64encode(raw).decode('ascii')
+            except ValueError:
+                pass
+    raise SyncError('Der Übertragungsschlüssel ist unvollständig.')
+
+
+def saved_github_access():
+    """Use the credential helper only when the user chooses the saved login."""
+    git = shutil.which('git')
+    if git:
+        owner = REPO.split('/', 1)[0]
+        query = f'protocol=https\nhost=github.com\nusername={owner}\npath={REPO}.git\n\n'
+        environment = {**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'Never'}
+        try:
+            result = subprocess.run(
+                [git, '-c', 'credential.interactive=false', 'credential', 'fill'],
+                input=query, capture_output=True, text=True, timeout=8, env=environment,
+                cwd=Path(os.environ['SystemRoot']) if os.name == 'nt' else '/',
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
+            )
+            if result.returncode == 0:
+                for line in result.stdout.splitlines():
+                    if line.startswith('password=') and line[9:].strip():
+                        return line[9:].strip()
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            pass
+    raise SyncError('Auf diesem PC ist kein GitHub-Zugang für AdultClient verfügbar. Öffne „GitHub-Zugang eingeben“.')
 
 
 def merge(base, local, remote, conflicts, path='', context=''):
@@ -341,27 +379,42 @@ class Sync:
                 'phase': self.phase, 'error': self.error, 'progress': self.progress,
                 'repository': REPO, 'browserSeen': self.last_browser, **details}
 
-    def configure(self, token, key=None):
+    def setup_file(self):
+        connection = self.vault.get('connection')
+        if not (connection.get('token') and connection.get('key') and connection.get('repo_id')):
+            raise SyncError('Dieser PC muss zuerst mit GitHub verbunden sein.')
+        return {'format': SETUP_FORMAT, 'version': 1, 'repository': REPO,
+                'repositoryId': connection['repo_id'], 'key': connection['key']}
+
+    def configure(self, token, key=None, setup=None):
         if not isinstance(token, str) or not 10 <= len(token.strip()) <= 500:
-            raise SyncError('Bitte einen gültigen GitHub-Zugangsschlüssel eingeben.')
-        transport = self.transport_factory(token.strip())
-        identity = transport.verify()
+            raise SyncError('Bitte einen gültigen GitHub-Zugang eingeben.')
+        expected = None
+        if setup is not None:
+            if (not isinstance(setup, dict) or setup.get('format') != SETUP_FORMAT
+                    or setup.get('version') != 1 or setup.get('repository') != REPO
+                    or type(setup.get('repositoryId')) is not int or setup['repositoryId'] <= 0):
+                raise SyncError('Bitte die Einrichtungsdatei wählen, die AdultClient auf dem verbundenen PC gespeichert hat.')
+            key = transfer_key(setup.get('key'))
+            expected = setup['repositoryId']
         old = self.vault.get('connection')
-        if not key:
-            # Never generate a new key over an existing remote encrypted profile.
-            _, _, remote = transport.head()
-            if remote and not old.get('key'):
-                raise SyncError('Bitte den Übertragungsschlüssel vom ersten PC eintragen.')
-            key = old.get('key') or base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()
-        try:
-            if len(base64.urlsafe_b64decode(key)) != 32:
-                raise ValueError()
-        except Exception:
-            raise SyncError('Der Übertragungsschlüssel ist unvollständig.') from None
-        if old.get('key') and old['key'] != key:
-            raise SyncError('Ein eingerichteter Schlüssel kann nicht im laufenden Abgleich ersetzt werden.')
-        self.vault.put('connection', token=token.strip(), key=key, repo_id=identity)
+        transport = self.transport_factory(token.strip())
+        identity = transport.verify(old.get('repo_id') or expected)
+        if expected is not None and identity != expected:
+            raise SyncError('Die Einrichtungsdatei gehört zu einem anderen Datenrepository.')
+        _, _, remote = transport.head()
+        key = key or old.get('key')
+        if remote and not key:
+            raise SyncError('Auf GitHub liegen bereits deine Daten. Bitte wähle die Einrichtungsdatei vom verbundenen PC.')
+        key = transfer_key(key) if key else base64.urlsafe_b64encode(secrets.token_bytes(32)).decode('ascii')
+        if remote:
+            # Validate the file against the existing data before saving anything.
+            self.unpack(transport.blob(remote), 'manifest', key=key)
         with self.state.lock:
+            current = self.vault.get('connection')
+            if current.get('key') and current['key'] != key and (not remote or self.state.meta('lastSuccess')):
+                raise SyncError('Auf diesem PC ist bereits eine andere Synchronisierung eingerichtet.')
+            self.vault.put('connection', token=token.strip(), key=key, repo_id=identity)
             self.state.set_meta('device', self.state.meta('device') or uuid.uuid4().hex)
             self.state.set_meta('paused', False)
             self.paused = False
@@ -392,9 +445,9 @@ class Sync:
             self.wake.wait(min(900, 60 * 2 ** min(failures, 4)))
             self.wake.clear()
 
-    def crypt(self, raw, label, decrypt=False):
+    def crypt(self, raw, label, decrypt=False, key=None):
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-        key = base64.urlsafe_b64decode(self.vault.get('connection')['key'])
+        key = base64.urlsafe_b64decode(key or self.vault.get('connection')['key'])
         aad = ('AdultClient|1|' + REPO + '|' + label).encode()
         cipher = AESGCM(key)
         if decrypt:
@@ -410,8 +463,8 @@ class Sync:
     def packet(self, value, label):
         return self.crypt(zlib.compress(canonical(value), 6), label)
 
-    def unpack(self, raw, label):
-        compressed = self.crypt(raw, label, True)
+    def unpack(self, raw, label, key=None):
+        compressed = self.crypt(raw, label, True, key)
         decoder = zlib.decompressobj()
         data = decoder.decompress(compressed, 48 * 1024 * 1024 + 1)
         if len(data) > 48 * 1024 * 1024 or decoder.unconsumed_tail or not decoder.eof:
@@ -725,10 +778,11 @@ class Sync:
 
     def command(self, body):
         op = body.get('op')
-        if op == 'connect':
-            self.configure(str(body.get('token') or ''), body.get('key'))
-        elif op == 'key':
-            return {'ok': True, 'key': self.vault.get('connection').get('key', '')}
+        if op in ('connect', 'connect-saved'):
+            token = saved_github_access() if op == 'connect-saved' else body.get('token')
+            self.configure(token, body.get('key'), body.get('setup'))
+        elif op == 'setup-file':
+            return {'ok': True, 'setup': self.setup_file()}
         elif op == 'now':
             self.wake.set()
         elif op == 'pause':

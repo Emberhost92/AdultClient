@@ -207,38 +207,163 @@
   async function mount(host) {
     if (host.dataset.syncMounted) return;
     host.dataset.syncMounted='1';
-    const section=element('section'), title=element('h3','Private GitHub-Synchronisierung'),
-      info=element('p','Favoriten, Einstellungen, Bilder und Anbieterzugänge zwischen deinen PCs abgleichen. Videos und Aufnahmen bleiben auf dem jeweiligen PC.'),
-      status=element('p','Verbindung wird geprüft …'), error=element('p'), actions=element('div'),
-      token=element('input'),key=element('input'),form=element('form'),keybox=element('textarea');
-    section.className='ds-section';error.setAttribute('role','alert');status.setAttribute('role','status');
-    token.type='password';token.autocomplete='off';token.placeholder='GitHub-Token mit Schreibzugriff auf AdultClient-Daten';token.setAttribute('aria-label','GitHub-Zugangsschlüssel');
-    key.type='password';key.autocomplete='off';key.placeholder='Auf PC 2: Übertragungsschlüssel vom ersten PC';key.setAttribute('aria-label','Gemeinsamer Übertragungsschlüssel');
-    keybox.hidden=true;keybox.readOnly=true;keybox.setAttribute('aria-label','Übertragungsschlüssel für den zweiten PC');
-    const button=(text,action)=>{const b=element('button',text);b.type='button';b.onclick=async()=>{b.disabled=true;error.textContent='';try{await action();await refresh();}catch(e){error.textContent=e.message;}finally{b.disabled=false;}};return b;};
-    let state,editing=false;
+    const section=element('section');
+    section.className='ds-section ac-sync';
+    const status=element('p','Verbindung wird geprüft …');
+    status.setAttribute('role','status');
+    const error=element('p');
+    error.setAttribute('role','alert');
+    const connected=element('div');
+    const setup=element('section');
+    connected.hidden=setup.hidden=true;
+    const result=element('div');
+    const file=element('input');
+    file.type='file';
+    file.accept='.adultclient-link,application/json';
+    const fileLabel=element('label','Einrichtungsdatei auswählen');
+    fileLabel.append(file);
+    const chooseFile=element('div');
+    chooseFile.append(element('p','Schon einen PC verbunden? Wähle die Einrichtungsdatei von dort.'),fileLabel);
+
+    function password(label) {
+      const input=element('input');
+      input.type='password';
+      input.autocomplete='off';
+      input.placeholder=label;
+      input.setAttribute('aria-label',label);
+      return input;
+    }
+    const token=password('GitHub-Zugangsschlüssel');
+    const key=password('Gemeinsamer Übertragungsschlüssel');
+    const manual=element('details');
+    const manualKey=element('details');
+    const form=element('form');
+    const submit=element('button','Mit diesem GitHub-Zugang verbinden');
+    submit.type='submit';
+    const tokenLink=element('a','Zugang auf GitHub erstellen');
+    tokenLink.href='https://github.com/settings/personal-access-tokens/new?name=AdultClient-Daten&target_name=Emberhost92&contents=write';
+    tokenLink.target='_blank';
+    tokenLink.rel='noopener noreferrer';
+    manualKey.append(element('summary','Schlüssel aus einer älteren Version eingeben'),key);
+    form.append(element('p','Wähle auf GitHub nur „AdultClient-Daten“ aus und füge den erstellten Zugang hier ein.'),tokenLink,token,submit,manualKey);
+    manual.append(element('summary','GitHub-Zugang eingeben'),form);
+
+    let state, editing=false, connecting=false, actionError='';
     async function refresh() {
-      state=await request();enabled=state.connected;
-      status.textContent=(state.connected?(state.paused?'Pausiert':state.phase):'Noch nicht verbunden')+(state.progress>0?' · '+state.progress+' %':'')+
+      state=await request();
+      if(!connecting)enabled=state.connected;
+      const phase=state.paused?'Automatischer Abgleich pausiert':state.phase==='Aktuell'?'Aktuell · Abgleich läuft automatisch':state.phase;
+      status.textContent=(state.connected?phase:'Dieser PC ist noch nicht verbunden')+
+        (state.connected&&!state.paused&&state.phase!=='Aktuell'&&state.progress>0?' · '+state.progress+' %':'')+
         (state.lastSuccess?' · Letzter Abgleich: '+new Date(state.lastSuccess*1000).toLocaleString():'')+
         (state.browserPending?' · Browserdaten warten auf eine Wiedergabepause':'')+
         (state.conflicts?' · '+state.conflicts+' Konflikte':'');
-      error.textContent=state.error||root.AdultClientSync.lastError||'';
-      form.hidden=state.connected&&!editing;actions.hidden=!state.connected;
+      error.textContent=actionError||state.error||root.AdultClientSync.lastError||'';
+      connected.hidden=!state.connected;
+      setup.hidden=state.connected&&!editing;
+      chooseFile.hidden=state.connected;
+      manualKey.hidden=state.connected;
+      pause.textContent=state.paused?'Abgleich fortsetzen':'Abgleich pausieren';
     }
-    form.append(token,key);const connect=element('button','Verbinden');connect.type='submit';form.append(connect);
-    form.onsubmit=async event=>{event.preventDefault();connect.disabled=true;try{enabled=true;await tick();await request({op:'connect',token:token.value.trim(),key:key.value.trim()||null});token.value='';key.value='';editing=false;enabled=true;await tick();await refresh();}catch(e){error.textContent=e.message;}finally{connect.disabled=false;}};
-    actions.append(button('GitHub-Zugang erneuern',()=>{editing=true;form.hidden=false;token.focus();}),button('Jetzt abgleichen',async()=>{await tick();await request({op:'now'});}),
-      button('Pause / Fortsetzen',()=>request({op:'pause',paused:!state?.paused})),
-      button('Schlüssel für PC 2 anzeigen',async()=>{const r=await request({op:'key'});keybox.value=r.key;keybox.hidden=false;keybox.select();}),
-      button('Schlüssel ausblenden',()=>{keybox.value='';keybox.hidden=true;}),
-      button('Konflikte ansehen',async()=>{const r=await request({op:'conflicts'});const box=element('div');for(const item of r.items){const row=element('p','Abweichende Änderungen ('+item.area+') ');row.append(button('Erste Variante behalten',()=>request({op:'resolve',id:item.id,choice:'local'})),button('Zweite Variante übernehmen',()=>request({op:'resolve',id:item.id,choice:'remote'})));box.append(row);}if(!r.items.length)box.textContent='Keine Konflikte vorhanden.';section.append(box);}),
-      button('Videoeinträge anderer PCs ansehen',async()=>{const r=await request({op:'downloads'});const box=element('div');for(const item of r.items){box.append(element('p',(item.title||item.label||'Video')+' · '+(item.status||'Gespeichert')+' · Videodatei bleibt auf dem ursprünglichen PC'));}if(!r.items.length)box.textContent='Noch keine Videoeinträge abgeglichen.';section.append(box);}),
-      button('Verbindung trennen',()=>request({op:'disconnect'})));
-    const link=element('a','Privates Datenrepository öffnen');link.href='https://github.com/'+ 'Emberhost92/AdultClient-Daten';link.target='_blank';link.rel='noopener noreferrer';
-    section.append(title,info,status,error,form,actions,keybox,link);host.append(section);
+
+    async function perform(action) {
+      actionError=error.textContent='';
+      try { await action(); await refresh(); }
+      catch(failure) { actionError=error.textContent=failure.message; }
+    }
+    function button(label,action) {
+      const control=element('button',label);
+      control.type='button';
+      control.onclick=async()=>{
+        control.disabled=true;
+        try { await perform(action); }
+        finally { control.disabled=false; }
+      };
+      return control;
+    }
+    async function connect(useSaved) {
+      if(connecting)return;
+      connecting=true;
+      saved.disabled=submit.disabled=true;
+      try {
+        const selected=file.files[0];
+        let setupFile=null;
+        if(selected&&!state?.connected){
+          if(selected.size>4096)throw Error('Diese Datei ist keine AdultClient-Einrichtungsdatei.');
+          try { setupFile=JSON.parse(await selected.text()); }
+          catch { throw Error('Diese Datei ist keine AdultClient-Einrichtungsdatei.'); }
+          if(!setupFile || typeof setupFile!=='object' || Array.isArray(setupFile))throw Error('Diese Datei ist keine AdultClient-Einrichtungsdatei.');
+        }
+        enabled=true;
+        await tick();
+        try {
+          state=await request({op:useSaved?'connect-saved':'connect',token:useSaved?undefined:token.value.trim(),
+            key:key.value.trim()||null,setup:setupFile});
+        } catch(failure) {
+          if(useSaved)manual.open=true;
+          throw failure;
+        }
+        file.value=token.value=key.value='';
+        editing=false;
+        manual.open=manualKey.open=false;
+      } finally {
+        connecting=false;
+        enabled=!!state?.connected;
+        saved.disabled=submit.disabled=false;
+      }
+    }
+    const saved=button('Gespeicherten GitHub-Zugang verwenden',()=>connect(true));
+    form.onsubmit=event=>{event.preventDefault();void perform(()=>connect(false));};
+    setup.append(chooseFile,saved,manual);
+
+    const download=button('Einrichtungsdatei für PC 2 speichern',async()=>{
+      const {setup}=await request({op:'setup-file'});
+      const url=URL.createObjectURL(new Blob([JSON.stringify(setup)],{type:'application/json'}));
+      const link=element('a');
+      link.href=url;
+      link.download='AdultClient-PC-2.adultclient-link';
+      link.hidden=true;
+      section.append(link);
+      link.click();
+      link.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),10000);
+    });
+    download.classList.add('primary');
+    const pause=button('Abgleich pausieren',()=>request({op:'pause',paused:!state?.paused}));
+    const options=element('details');
+    const controls=element('div');
+    controls.className='row';
+    controls.append(button('Jetzt abgleichen',async()=>{await tick();await request({op:'now'});}),pause,
+      button('GitHub-Zugang erneuern',()=>{editing=true;setup.hidden=false;manual.open=true;token.focus();}),
+      button('Konflikte ansehen',async()=>{
+        const {items}=await request({op:'conflicts'});
+        result.replaceChildren();
+        for(const item of items){
+          const row=element('div');
+          row.append(element('p','Abweichende Änderungen: '+item.area),
+            button('Erste Variante behalten',()=>request({op:'resolve',id:item.id,choice:'local'})),
+            button('Zweite Variante übernehmen',()=>request({op:'resolve',id:item.id,choice:'remote'})));
+          result.append(row);
+        }
+        if(!items.length)result.textContent='Keine Konflikte vorhanden.';
+      }),
+      button('Videoeinträge ansehen',async()=>{
+        const {items}=await request({op:'downloads'});
+        result.replaceChildren(...items.map(item=>element('p',(item.title||item.label||'Video')+' · '+(item.status||'Gespeichert')+' · Videodatei auf dem ursprünglichen PC')));
+        if(!items.length)result.textContent='Noch keine Videoeinträge abgeglichen.';
+      }),
+      button('Verbindung trennen',async()=>{await request({op:'disconnect'});editing=false;result.replaceChildren();}));
+    const repository=element('a','Privates Datenrepository öffnen');
+    repository.href='https://github.com/Emberhost92/AdultClient-Daten';
+    repository.target='_blank';
+    repository.rel='noopener noreferrer';
+    options.append(element('summary','Weitere Optionen'),controls,result,repository);
+    connected.append(download,element('p','Nimm die Datei privat mit und wähle sie auf PC 2 unter Einstellungen → Synchronisierung.'),options);
+    section.append(element('h3','Private GitHub-Synchronisierung'),status,error,connected,setup);
+    host.append(section);
     await refresh();
-    const poll=()=>{if(host.isConnected){if(!document.hidden&&!host.hidden)refresh().catch(e=>{error.textContent=e.message;});setTimeout(poll,5000);}};setTimeout(poll,5000);
+    const poll=()=>{if(host.isConnected){if(!document.hidden&&!host.hidden)refresh().catch(e=>{error.textContent=e.message;});setTimeout(poll,5000);}};
+    setTimeout(poll,5000);
   }
   root.AdultClientSync={mount,tick,lastError:'',encode,decode,localAllowed};
   request().then(s=>{enabled=s.connected;if(enabled)tick();}).catch(()=>{});

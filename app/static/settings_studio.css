@@ -316,6 +316,24 @@ body.ds-high-contrast #ds-wall {
   font-size: 13px;
   color: var(--muted);
 }
+.ac-sync details {
+  margin-block: 12px;
+}
+.ac-sync summary {
+  cursor: pointer;
+}
+.ac-sync details > .row {
+  gap: 8px;
+  margin-block: 10px;
+}
+.ac-sync input {
+  display: block;
+  margin-block: 8px;
+  max-width: 100%;
+}
+.ac-sync [role="alert"]:empty {
+  display: none;
+}
 .ds-original-block {
   min-width: 0;
 }

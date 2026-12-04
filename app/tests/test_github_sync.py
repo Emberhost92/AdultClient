@@ -8,6 +8,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 import urllib.parse
 import os
 from http.server import BaseHTTPRequestHandler
@@ -110,6 +111,41 @@ class SyncTests(unittest.TestCase):
         b.run(); a.run(); b.run()
         self.assertNotIn('first', self.read(a, 'cam_library.json')['models'])
         self.assertNotIn('first', self.read(b, 'cam_library.json')['models'])
+
+    def test_device_setup_file_pairs_existing_remote_without_exporting_github_token(self):
+        a, b = self.client('first'), self.client('second')
+        self.write(a, 'settings.json', {'deviceSetupTest': 'saved on first PC'})
+        a.run()
+        setup = a.command({'op': 'setup-file'})['setup']
+        self.assertEqual(set(setup), {'format', 'version', 'repository', 'repositoryId', 'key'})
+        self.assertNotIn('test-token-value', json.dumps(setup))
+        b.vault.remove('connection')
+
+        with mock.patch('github_sync.saved_github_access', return_value='synthetic-saved-github-login'), mock.patch.object(b, 'start'):
+            wrong_repository = {**setup, 'repositoryId': setup['repositoryId'] + 1}
+            with self.assertRaisesRegex(SyncError, 'anderen Datenrepository'):
+                b.command({'op': 'connect-saved', 'setup': wrong_repository})
+            wrong_key = {**setup, 'key': base64.urlsafe_b64encode(b'b' * 32).decode()}
+            with self.assertRaisesRegex(SyncError, 'Übertragungsschlüssel passt nicht'):
+                b.command({'op': 'connect-saved', 'setup': wrong_key})
+            self.assertFalse(b.configured())
+            self.assertFalse(b.vault.path.exists() and b.vault.get('connection'))
+            self.assertTrue(b.command({'op': 'connect-saved', 'setup': setup})['connected'])
+
+        b.run()
+        self.assertEqual(self.read(b, 'settings.json'), {'deviceSetupTest': 'saved on first PC'})
+
+    def test_first_connect_with_existing_remote_requires_setup_and_can_retry(self):
+        a, b = self.client('a'), self.client('b')
+        self.write(a, 'settings.json', {'one': 1})
+        a.run()
+        b.vault.remove('connection')
+        with mock.patch.object(b, 'start'):
+            with self.assertRaisesRegex(SyncError, 'Bitte wähle die Einrichtungsdatei'):
+                b.command({'op': 'connect', 'token': 'synthetic-new-github-token'})
+            self.assertFalse(b.configured())
+            self.assertTrue(b.command({'op': 'connect', 'token': 'synthetic-new-github-token',
+                                       'setup': a.command({'op': 'setup-file'})['setup']})['connected'])
 
     def test_database_changes_are_incremental_and_preserve_json(self):
         a, b = self.client('a'), self.client('b')
