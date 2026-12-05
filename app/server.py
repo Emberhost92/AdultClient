@@ -5113,11 +5113,17 @@ def _star_activity_jobs(texts, lang, row, people):
     if _av_run.get("running"):
         jobs.append(_job_pack("analvids", "AnalVids-Namen", True, "Liest Seite %s" % page, page, pages, stored))
     elif av_next > now:
-        jobs.append(_job_pack(
+        completed = page == 0 and pages > 0 and not row.get("error")
+        job = _job_pack(
             "analvids", "AnalVids-Namen", False,
+            "Diese Runde ist durch" if completed else
             "Weiter am " + time.strftime("%d.%m. %H:%M", time.localtime(av_next)),
-            page, pages, stored, eta=int(av_next - now), eta_kind="starts",
-        ))
+            pages if completed else page, pages, stored,
+            eta=int(av_next - now), eta_kind="starts",
+        )
+        if completed:
+            job["checkpoint"] = row.get("at")
+        jobs.append(job)
     else:
         jobs.append(_job_pack("analvids", "AnalVids-Namen", False, "Wartet", page, pages, stored))
     return jobs
@@ -14065,7 +14071,8 @@ def _star_jobs_payload():
     for job in data.get("jobs") or []:
         ident = job["id"]
         job["paused"] = runtime.paused(ident)
-        job["checkpoint"] = (_job_cursor_get({"texts":"library"}.get(ident,ident)) or {}).get("checkpoint")
+        cursor = _job_cursor_get({"texts": "library"}.get(ident, ident)) or {}
+        job["checkpoint"] = cursor.get("checkpoint") or job.get("checkpoint")
         if job["paused"]:
             job["running"] = False
             job["what"] = "Pausiert · gespeicherter Fortschritt bleibt erhalten"

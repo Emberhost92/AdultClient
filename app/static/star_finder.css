@@ -164,6 +164,7 @@
 .sf-job-card progress::-webkit-progress-bar {background:var(--bg,#121418)}
 .sf-job-card progress::-webkit-progress-value {background:var(--accent,#d4537e);border-radius:8px;transition:width .2s}
 .sf-job-card progress::-moz-progress-bar {background:var(--accent,#d4537e);border-radius:8px}
+.sf-catalog-source progress {height:4px;margin:6px 0 12px}
 .sf-job-card .sf-display-row {border-top:1px solid var(--line,#2b3340);padding-top:14px}
 .sf-job-card .sf-display-row button {font-size:.77rem}
 #sf-source-status {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:16px}
