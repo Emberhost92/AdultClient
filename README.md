@@ -18,9 +18,9 @@ Eine Suche über mehrere oder alle verfügbaren Suchquellen, deine Lieblings-Cam
 | **Downloads & Offline** | Download sex videos from supported providers and play them locally. / Sexvideos unterstützter Anbieter herunterladen und lokal abspielen. |
 | **Design & Updates** | Tailor the interface to your needs: customize colours, fonts, language and appearance. Update the program and model data separately. / Passe die Oberfläche an deine Bedürfnisse an: Farben, Schriften, Sprache und Darstellung individuell gestalten. Programm und Modelldaten separat aktualisieren. |
 
-<p><strong>Get started / Für den Einstieg:</strong> <a href="https://github.com/Emberhost92/AdultClient/releases/download/v0.3.14-beta.5/AdultClient-0.3.14-beta.5-Windows.zip">Download program / Programm herunterladen</a> · <a href="https://github.com/Emberhost92/AdultClient/releases/tag/data-2026-10-22">Model data / Modelldaten</a> · <a href="#english">English guide</a> · <a href="#deutsch">Deutsche Anleitung</a></p>
+<p><strong>Get started / Für den Einstieg:</strong> <a href="https://github.com/Emberhost92/AdultClient/releases/download/v0.3.14-beta.6/AdultClient-0.3.14-beta.6-Windows.zip">Download program / Programm herunterladen</a> · <a href="https://github.com/Emberhost92/AdultClient/releases/tag/data-2026-10-22">Model data / Modelldaten</a> · <a href="#english">English guide</a> · <a href="#deutsch">Deutsche Anleitung</a></p>
 
-**Documentation checked / Dokumentation geprüft:** 04.12.2026 · Program / Programm 0.3.14-beta.5 · Data package / Datenpaket 2026-10-22. Counts refer to catalogue entries; the same person may have separate source profiles. / Gezählt sind Katalogeinträge; Quellprofile derselben Person können getrennt vorkommen.
+**Documentation checked / Dokumentation geprüft:** 04.12.2026 · Program / Programm 0.3.14-beta.6 · Data package / Datenpaket 2026-10-22. Counts refer to catalogue entries; the same person may have separate source profiles. / Gezählt sind Katalogeinträge; Quellprofile derselben Person können getrennt vorkommen.
 
 ## Features / Funktionen
 
@@ -316,16 +316,16 @@ Screenshots from version 0.3.1-beta.1. / Screenshots aus Version 0.3.1-beta.1.
 
 ## Downloads
 
-**Current program version / Aktuelle Programmversion: 0.3.14-beta.5**  
+**Current program version / Aktuelle Programmversion: 0.3.14-beta.6**
 **Model data / Modelldaten: 2026-10-22**
 
 | Download | Contents / Inhalt | Size / Größe |
 | --- | --- | --- |
-| **[Windows.zip](https://github.com/Emberhost92/AdultClient/releases/download/v0.3.14-beta.5/AdultClient-0.3.14-beta.5-Windows.zip)** | Program only / Nur das Programm | 47.8 MB / 47,8 MB |
+| **[Windows.zip](https://github.com/Emberhost92/AdultClient/releases/download/v0.3.14-beta.6/AdultClient-0.3.14-beta.6-Windows.zip)** | Program only / Nur das Programm | 47.8 MB / 47,8 MB |
 | **[star-data.sqlite3.gz](https://github.com/Emberhost92/AdultClient/releases/download/data-2026-10-22/star-data.sqlite3.gz)** | Separate model data package / Separates Modelldatenpaket | 678.8 MB / 678,8 MB |
 | **[star-data.sqlite3.json](https://github.com/Emberhost92/AdultClient/releases/download/data-2026-10-22/star-data.sqlite3.json)** | Data package metadata and checksum / Beschreibung und Prüfsumme des Datenpakets | less than / kleiner als 1 KB |
 
-[All releases / Alle Veröffentlichungen](https://github.com/Emberhost92/AdultClient/releases) · [Current program release / Aktuelles Programm-Release](https://github.com/Emberhost92/AdultClient/releases/tag/v0.3.14-beta.5) · [Model data release / Modelldaten-Release](https://github.com/Emberhost92/AdultClient/releases/tag/data-2026-10-22)
+[All releases / Alle Veröffentlichungen](https://github.com/Emberhost92/AdultClient/releases) · [Current program release / Aktuelles Programm-Release](https://github.com/Emberhost92/AdultClient/releases/tag/v0.3.14-beta.6) · [Model data release / Modelldaten-Release](https://github.com/Emberhost92/AdultClient/releases/tag/data-2026-10-22)
 
 </details>
 
@@ -364,7 +364,7 @@ The affected area also appears in the title. / Der betroffene Bereich steht zus�
 
 ### 2. Install the current program
 
-1. Download **[AdultClient-0.3.14-beta.5-Windows.zip](https://github.com/Emberhost92/AdultClient/releases/download/v0.3.14-beta.5/AdultClient-0.3.14-beta.5-Windows.zip)** (47.8 MB).
+1. Download **[AdultClient-0.3.14-beta.6-Windows.zip](https://github.com/Emberhost92/AdultClient/releases/download/v0.3.14-beta.6/AdultClient-0.3.14-beta.6-Windows.zip)** (47.8 MB).
 2. In Windows File Explorer, right-click the ZIP file and choose **Extract All…**.
 3. Open the fully extracted application folder and double-click **`AdultClient.exe`**.
 4. The interface opens in your default browser. Choose **Deutsch / English** in the sidebar as needed.
@@ -457,7 +457,7 @@ If the interface does not open, first check that the ZIP was fully extracted and
 
 ### 2. Aktuelles Programm installieren
 
-1. Lade **[AdultClient-0.3.14-beta.5-Windows.zip](https://github.com/Emberhost92/AdultClient/releases/download/v0.3.14-beta.5/AdultClient-0.3.14-beta.5-Windows.zip)** herunter (47,8 MB).
+1. Lade **[AdultClient-0.3.14-beta.6-Windows.zip](https://github.com/Emberhost92/AdultClient/releases/download/v0.3.14-beta.6/AdultClient-0.3.14-beta.6-Windows.zip)** herunter (47,8 MB).
 2. Klicke im Windows-Explorer mit der rechten Maustaste auf die ZIP-Datei und wähle **Alle extrahieren…**.
 3. Öffne den vollständig entpackten Programmordner und starte **`AdultClient.exe`** per Doppelklick.
 4. Die Oberfläche öffnet sich im Standardbrowser. Links im Menü kannst du über **Deutsch / English** die Sprache wechseln.
@@ -547,7 +547,7 @@ Wenn sich die Oberfläche nicht öffnet: Prüfe zuerst, ob die ZIP vollständig 
 
 In **Settings → Synchronization / Einstellungen → Synchronisierung**, connect your PCs once to the private data repository. Favorites, notes, settings, model data, images and saved provider credentials are encrypted before transfer. Downloaded videos and recordings stay on their original PC; their metadata can be synchronized. Provider sessions can still expire.
 
-**Deutsch:** Auf dem verbundenen PC unter **Einstellungen → Synchronisierung** die **Einrichtungsdatei für PC 2** speichern. Auf PC 2 die Datei auswählen und einen dort gespeicherten GitHub-Zugang verwenden oder einmal den Zugang zum privaten Repository einrichten. Danach gleicht AdultClient Änderungen automatisch ab. Die Einrichtungsdatei privat mitnehmen.
+**Deutsch:** Auf dem verbundenen PC unter **Einstellungen → Synchronisierung** die **Einrichtungsdatei für PC 2** speichern. Auf PC 2 die Datei auswählen und einen dort gespeicherten GitHub-Zugang verwenden oder einmal den Zugang zum privaten Repository einrichten. Der Abgleich startet mit **Jetzt abgleichen**. Die Einrichtungsdatei privat mitnehmen.
 
 **[Windows-Komplett.zip – Programm mit Modelldaten / program with model data](https://github.com/Emberhost92/AdultClient/releases/download/v0.3.14-beta.3/AdultClient-0.3.14-beta.3-Windows-Komplett.zip)**
 
@@ -555,7 +555,7 @@ In **Settings → Synchronization / Einstellungen → Synchronisierung**, connec
 **0.3.14-beta.2:** Chaturbate- und Stripchat-Sitzungen bleiben bei gleichzeitigen Kontowechseln und Aktualisierungen als vollständiger Kontostand zusammen. Vorhandene Synchronisierungsdaten werden automatisch übernommen. Auf allen verbundenen PCs diese Version verwenden.
 
 
-**English:** On the connected PC, open **Settings → Synchronization** and save the setup file for PC 2. Open that file in the same settings on the second PC and use saved GitHub credentials or set up repository access once. Transfer the setup file privately.
+**English:** On the connected PC, open **Settings → Synchronization** and save the setup file for PC 2. Open that file in the same settings on the second PC and use saved GitHub credentials or set up repository access once. Select **Sync now** to start syncing. Transfer the setup file privately.
 
 
 **Synchronisierungsfortschritt / Sync progress.** Unter Einstellungen → Synchronisierung zeigt der Fortschrittsbalken Download, Übernahme und Upload. „Letzte Datenübertragung“ zeigt Zeitpunkt und übertragene Datenmenge. / In Settings → Synchronization, the progress bar shows downloading, applying and uploading. Last data transfer shows the time and amount transferred.

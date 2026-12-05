@@ -45,7 +45,8 @@ Das separate Datenpaket enthält Modellprofile, Originaltexte und gespeicherte
 öffentlichen Bildverweise. Es enthält keine Fotos als Binärdateien.
 Bilder werden standardmäßig bei Bedarf geladen, ohne dauerhaften Bildcache.
 Über Einstellungen → Updates & Modellbilder lässt sich der vollständige
-Bilddownload starten, pausieren und später fortsetzen. Bereits gespeicherte
+Bilddownload starten, pausieren und später fortsetzen. Der Client lädt mehrere
+Bilder gleichzeitig und berücksichtigt Wartezeiten pro Quelle. Bereits gespeicherte
 Originalbilder werden für die Galerie und Vorschaubilder verwendet.
 Nicht mehr erreichbare, geschützte oder zu große Bilder können fehlen.
 Die Offline-Bilder können erheblich mehr Speicher als das Datenpaket benötigen.
@@ -53,6 +54,11 @@ Die Offline-Bilder können erheblich mehr Speicher als das Datenpaket benötigen
 Der automatische externe Quellenimport ist anfangs pausiert. Eigene Schlüssel
 und Zugänge können individuell eingerichtet werden. Schlüssel, Cookies,
 Notizen, Favoriten, Verlauf und Downloads des Herausgebers sind nicht enthalten.
+
+Unter **Sprache & Models** bleibt der Stand des ersten Durchlaufs gespeichert.
+Spätere Prüfrunden übernehmen neue Einträge und gemeldete Änderungen. Bei
+Quellen ohne Änderungsliste liest der Client die Listen und ergänzt neue Profile.
+Einzelne bereits gespeicherte Profile lassen sich im Star Finder aktualisieren.
 
 ## Updates
 
@@ -153,7 +159,11 @@ Heruntergeladene Videos und Videoaufnahmen bleiben lokal; ihre Einträge werden
 als Angaben ohne Videodatei übertragen. Lokale Ordner und laufende Jobs bleiben
 auf dem ursprünglichen PC.
 
-Wenn auf dem ersten PC „Aktuell“ steht, ist er bereits eingerichtet. Wähle dort
+Der Abgleich startet mit **Jetzt abgleichen**. Das gilt auch direkt nach dem
+Verbinden eines PCs und nach einem fehlgeschlagenen Lauf. Mit **Abgleich anhalten**
+kannst du einen laufenden Abgleich stoppen.
+
+Wenn auf dem ersten PC **Aktuell** steht, ist er bereits eingerichtet. Wähle dort
 **Einrichtungsdatei für PC 2 speichern**. Nimm die Datei privat mit und wähle sie
 auf PC 2 unter **Einstellungen → Synchronisierung** aus. Mit **Gespeicherten
 GitHub-Zugang verwenden** übernimmt AdultClient eine für Git gespeicherte
