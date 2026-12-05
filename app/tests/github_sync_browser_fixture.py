@@ -61,6 +61,8 @@ def main():
                     path = urlsplit(self.path).path
                     if path == '/api/github-sync':
                         self._send(200, json.dumps(self.synchronizer.status()), 'application/json', -1)
+                    elif path == '/api/distribution':
+                        self._send(404, '{"ok":false,"error":"Kein Update-Dienst im Testprofil."}', 'application/json', -1)
                     elif path == '/api/ui' and (ui := self.synchronizer.profile / 'web_ui.json').exists():
                         profile_ui = {'theme': {}, 'groups': [], 'favorites': [], 'recent': []}
                         profile_ui.update(json.loads(ui.read_bytes()))

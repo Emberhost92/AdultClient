@@ -264,9 +264,9 @@ class GitHub:
                 return json.loads(raw)
         except urllib.error.HTTPError as error:
             if error.code in (409, 422):
-                raise SyncError('Der entfernte Stand wurde gleichzeitig geändert. Ein neuer Abgleich folgt.') from None
+                raise SyncError('Der entfernte Stand wurde gleichzeitig geändert. Bitte starte den Abgleich erneut.') from None
             if error.code in (403, 429):
-                raise SyncError('GitHub-Zugriff oder Anfragelimit erreicht. Der Abgleich wird später wiederholt.') from None
+                raise SyncError('GitHub-Zugriff oder Anfragelimit erreicht. Bitte versuche es später erneut.') from None
             if error.code == 401:
                 raise SyncError('GitHub-Zugang abgelaufen. Bitte die Verbindung erneuern.') from None
             raise SyncError('GitHub konnte die Anfrage nicht ausführen (HTTP %s).' % error.code) from None
@@ -363,15 +363,14 @@ class Sync:
         self.sources = ProfileSources(profile, self.state, lock_for, changed, self.throttle)
         self.before = before or (lambda: None)
         self.transport_factory = transport or GitHub
-        self.stop_event, self.wake = threading.Event(), threading.Event()
+        self.stop_event, self.wake, self.cancel = threading.Event(), threading.Event(), threading.Event()
+        self.request_lock = threading.Lock()
         self.run_lock = threading.Lock()
         self.error = ''
         self.set_stage('Bereit')
         self.active_until = 0
         self.last_browser = 0
         self.thread = None
-        self.last_attempt = 0
-        self.paused = self.state.meta('paused', False)
         self.cached_status = {}
         self.ui_changed_at = self.state.meta('uiChangedAt')
         self.personal_ready = bool(self.state.meta('personal-ready'))
@@ -401,7 +400,7 @@ class Sync:
             self.sources.apply(changes)
 
     def throttle(self):
-        if self.stop_event.is_set() or self.paused:
+        if self.stop_event.is_set() or self.cancel.is_set():
             raise SyncError('Abgleich angehalten.')
         active = self.active_until > time.time()
         if os.name == 'nt' and active != self.background_mode:
@@ -428,7 +427,9 @@ class Sync:
                 self.cached_status = details
             finally:
                 self.state.lock.release()
-        return {'ok': True, 'connected': self.configured(), 'paused': self.paused,
+        return {'ok': True, 'connected': self.configured(),
+                'running': self.wake.is_set() and not self.stop_event.is_set(),
+                'canceling': self.cancel.is_set(),
                 **self.progress_state, 'error': self.error,
                 'repository': REPO, 'browserSeen': self.last_browser, 'uiChangedAt': self.ui_changed_at,
                 'personalReady': self.personal_ready, **details}
@@ -470,11 +471,7 @@ class Sync:
                 raise SyncError('Auf diesem PC ist bereits eine andere Synchronisierung eingerichtet.')
             self.vault.put('connection', token=token.strip(), key=key, repo_id=identity)
             self.state.set_meta('device', self.state.meta('device') or uuid.uuid4().hex)
-            self.state.set_meta('paused', False)
-            self.paused = False
             self.state.flush()
-        self.start()
-        self.wake.set()
 
     def start(self):
         if self.thread is None:
@@ -486,18 +483,23 @@ class Sync:
         self.wake.set()
 
     def worker(self):
-        failures = 0
         while not self.stop_event.is_set():
+            self.wake.wait()
+            if self.stop_event.is_set():
+                return
             try:
-                if self.configured() and not self.paused:
-                    self.run()
-                    failures = 0
+                self.run()
             except Exception as error:
-                self.error = str(error) if isinstance(error, SyncError) else 'Abgleich fehlgeschlagen. Der letzte bestätigte Stand bleibt erhalten.'
-                self.set_stage('Warten auf erneuten Versuch')
-                failures += 1
-            self.wake.wait(min(900, 60 * 2 ** min(failures, 4)))
-            self.wake.clear()
+                if self.cancel.is_set():
+                    self.error = ''
+                    self.set_stage('Abgleich angehalten')
+                else:
+                    self.error = str(error) if isinstance(error, SyncError) else 'Abgleich fehlgeschlagen. Der letzte bestätigte Stand bleibt erhalten.'
+                    self.set_stage('Erneut manuell starten')
+            finally:
+                with self.request_lock:
+                    self.cancel.clear()
+                    self.wake.clear()
 
     def crypt(self, raw, label, decrypt=False, key=None):
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -655,36 +657,33 @@ class Sync:
 
     def run(self):
         if not self.run_lock.acquire(False):
-            return
-        process_lock = (self.state.root / 'worker.lock').open('a+b')
+            raise SyncError('Auf diesem PC läuft bereits ein Abgleich.')
         try:
-            if os.name == 'nt':
-                import msvcrt
-                process_lock.seek(0)
+            with (self.state.root / 'worker.lock').open('a+b') as process_lock:
                 try:
-                    msvcrt.locking(process_lock.fileno(), msvcrt.LK_NBLCK, 1)
+                    if os.name == 'nt':
+                        import msvcrt
+                        process_lock.seek(0)
+                        msvcrt.locking(process_lock.fileno(), msvcrt.LK_NBLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(process_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except OSError:
-                    return
-            else:
-                import fcntl
-                try:
-                    fcntl.flock(process_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except OSError:
-                    return
-            with self.state.lock:
-                try:
-                    self._run()
-                except Exception:
-                    if (self.progress_state['activity'] or {}).get('kind') != 'restore':
-                        self.restore_pending()
-                    raise
+                    raise SyncError('Auf diesem PC läuft bereits ein Abgleich.') from None
+                with self.state.lock:
+                    try:
+                        self._run()
+                    except Exception:
+                        if (self.progress_state['activity'] or {}).get('kind') != 'restore':
+                            self.restore_pending()
+                        raise
         finally:
-            process_lock.close()
             self.run_lock.release()
 
     def _run(self):
         self.error = ''
         self.restore_pending()
+        self.throttle()
         self.set_stage('Verbindung zu GitHub prüfen', 'check')
         credentials = self.vault.get('connection')
         transport = self.transport_factory(credentials['token'])
@@ -712,6 +711,7 @@ class Sync:
                     self.state.set('conflict/' + ident, {'key': key, 'details': detail})
             self.finish_import()
         self.state.flush()
+        self.throttle()
         self.set_stage('Datenstand auf GitHub prüfen', 'check')
         parent, tree, remote_sha = transport.head()
         remote = self.unpack(transport.blob(remote_sha), 'manifest') if remote_sha else {'format': 1, 'parts': {}}
@@ -803,6 +803,7 @@ class Sync:
             uploaded.extend(shas)
             self.advance(index + 1)
         if dirty_parts or (remote_sha and 'personal' not in remote):
+            self.throttle()
             if dirty_parts:
                 sent = self.progress_state['activity']['bytes']
             self.set_stage('Datenstand auf GitHub bestätigen', 'commit')
@@ -855,7 +856,6 @@ class Sync:
                 documents=((key,self.state.unpack(raw)) for key,raw in self.state.db.execute('SELECT key,value FROM browser_staging WHERE batch=?',(batch,)))
             else:
                 documents=iter(list(entries.items())+[(key,None) for key in deleted])
-            count=0
             for key,value in documents:
                 if not key.startswith(allowed):
                     raise SyncError('Unbekannter Browserbereich.')
@@ -869,7 +869,6 @@ class Sync:
                         self.state.set('conflict/'+ident,{'key':key,'details':detail})
                     self.state.db.execute('UPDATE pending SET value=? WHERE key=?',(self.state.pack(value),key))
                 self.state.set(key,value)
-                count+=1
             if batch:
                 self.state.db.execute('DELETE FROM browser_staging WHERE batch=? OR at<?',(batch,time.time()-86400))
             pending, budget = {}, 0
@@ -884,8 +883,6 @@ class Sync:
             self.state.flush()
         finally:
             self.state.lock.release()
-        if count:
-            self.wake.set()
         return {'ok': True, 'pending': pending, 'uiChangedAt': self.ui_changed_at, 'more': len(pending_keys)>len(pending)}
 
     def command(self, body):
@@ -896,17 +893,23 @@ class Sync:
         elif op == 'setup-file':
             return {'ok': True, 'setup': self.setup_file()}
         elif op == 'now':
-            self.wake.set()
-        elif op == 'pause':
-            self.paused = bool(body.get('paused'))
-            with self.state.lock:
-                self.state.set_meta('paused', bool(body.get('paused')))
-                self.state.flush()
-            self.wake.set()
+            with self.request_lock:
+                if not self.configured():
+                    raise SyncError('Bitte zuerst diesen PC mit GitHub verbinden.')
+                if not self.wake.is_set():
+                    self.error = ''
+                    self.set_stage('Abgleich starten')
+                    self.start()
+                    self.wake.set()
+        elif op == 'cancel':
+            with self.request_lock:
+                if self.wake.is_set():
+                    self.cancel.set()
         elif op == 'disconnect':
-            if self.run_lock.locked():
-                raise SyncError('Bitte den laufenden Abgleich zuerst beenden lassen.')
-            self.vault.put('connection', token='')
+            with self.request_lock:
+                if self.wake.is_set():
+                    raise SyncError('Bitte den laufenden Abgleich zuerst beenden lassen.')
+                self.vault.put('connection', token='')
         elif op == 'browser':
             return self.browser(body.get('entries', {}), body.get('deleted', []), body.get('active', False), body.get('batch'), body.get('final', True))
         elif op == 'ack':
@@ -950,7 +953,6 @@ class Sync:
                 self.state.db.execute('DELETE FROM conflicts WHERE id=?', (body.get('id'),))
                 self.state.set('conflict/' + body['id'], None)
                 self.state.flush()
-            self.wake.set()
         elif op != 'status':
             raise SyncError('Unbekannte Synchronisierungsaktion.')
         return self.status()

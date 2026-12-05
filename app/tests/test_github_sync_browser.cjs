@@ -8,7 +8,7 @@ async function main(){
   const first=await browser.newContext(),second=await browser.newContext();
   const a=await first.newPage(),b=await second.newPage();
   async function waitStatus(page,predicate){const limit=Date.now()+30000;while(Date.now()<limit){const r=await(await fetch(new URL('/api/github-sync',page.url()))).json();if(predicate(r))return r;await new Promise(resolve=>setTimeout(resolve,100));}throw Error('Sync status timeout');}
-  const errors=[];for(const p of [a,b])p.on('pageerror',e=>errors.push(e.message));
+  const errors=[];for(const p of [a,b])p.on('pageerror',e=>errors.push(e.stack||e.message));
   async function mount(p,port){
     await p.goto('http://127.0.0.1:'+port,{waitUntil:'domcontentloaded'});
     await p.waitForFunction(()=>!!globalThis.AdultClientSync&&!!globalThis.LiveCamStore);
@@ -43,11 +43,12 @@ async function main(){
     await root.getByText('GitHub-Zugang eingeben',{exact:true}).click();
     await root.getByLabel('GitHub-Zugangsschlüssel',{exact:true}).fill('synthetic-github-token');
     await root.getByRole('button',{name:'Mit diesem GitHub-Zugang verbinden',exact:true}).click();
+    await root.getByText('Ready · Manual sync only',{exact:true}).or(root.getByText('Bereit · Nur manueller Abgleich',{exact:true})).waitFor();
+    const ready=await waitStatus(a,r=>r.connected);
+    assert(!ready.running&&!ready.lastSuccess);
+    await root.getByRole('button',{name:/^(Jetzt abgleichen|Sync now)$/}).click();
     await checkProgress(a,root,'upload','Änderungen zu GitHub hochladen');
-    await waitStatus(a,r=>r.connected&&!r.error);
-    await a.evaluate(()=>AdultClientSync.tick());
-    await a.evaluate(()=>fetch('/api/github-sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'now'})}));
-    await waitStatus(a,r=>!!r.lastSuccess);
+    await waitStatus(a,r=>!!r.lastSuccess&&!r.running);
     const pendingDownload=a.waitForEvent('download');
     await root.getByRole('button',{name:'Einrichtungsdatei für PC 2 speichern',exact:true}).click();
     const downloaded=await pendingDownload;
@@ -59,13 +60,15 @@ async function main(){
     const target=b.locator('#ds-panel-sync');
     await target.getByLabel('Einrichtungsdatei auswählen',{exact:true}).setInputFiles({name:downloaded.suggestedFilename(),mimeType:'application/json',buffer:file});
     await target.getByRole('button',{name:'Gespeicherten GitHub-Zugang verwenden',exact:true}).click();
+    await target.getByText('Bereit · Nur manueller Abgleich',{exact:true}).waitFor();
+    assert(!(await waitStatus(b,r=>r.connected)).running);
+    await target.getByRole('button',{name:'Jetzt abgleichen',exact:true}).click();
     await checkProgress(b,target,'download','Daten von GitHub herunterladen',async()=>{
       if(!await b.locator('#fav-nav').isVisible())await b.locator('nav button[data-id="bookmarks"] .chev').click();
       await b.locator('#fav-list').getByText('Transfer-Testgruppe',{exact:true}).waitFor();
       await target.getByText(/^Favoriten, Gruppen und gespeicherte Zugänge sind bereits verfügbar/).waitFor();
     });
-    await waitStatus(b,r=>!!r.lastSuccess);
-    await b.evaluate(()=>AdultClientSync.tick());
+    const synced=await waitStatus(b,r=>!!r.lastSuccess&&!r.running);
     await b.waitForFunction(()=>localStorage.getItem('ah-ui-language')==='en');
     const media=await b.evaluate(async()=>{
       await AdultClientSync.tick();
@@ -84,13 +87,12 @@ async function main(){
     assert(!JSON.stringify(image).includes('VIDEO-BINARY-SENTINEL'));
     await b.locator('nav button[data-id="settings"]').click();
     await b.getByRole('tab',{name:'Synchronization',exact:true}).click();
-    await target.getByText('More options',{exact:true}).click();
-    await target.getByRole('button',{name:'Pause sync',exact:true}).click();
-    await waitStatus(b,r=>r.paused);
-    await target.getByRole('button',{name:'Resume sync',exact:true}).click();
-    await waitStatus(b,r=>!r.paused);
+    await target.getByText(/^Up to date · Manual sync only/).waitFor();
+    const afterReload=await waitStatus(b,r=>r.connected);
+    assert.equal(afterReload.lastSuccess,synced.lastSuccess);
+    assert(!afterReload.running);
     assert.equal(errors.length,0,errors.join('\n'));
-    console.log('PASS: actual upload and download meters, last transfer, two-PC setup, browser data, restart, pause, images and video metadata.');
+    console.log('PASS: manual sync, upload and download meters, two-PC setup, browser data, reload, images and video metadata.');
   }catch(e){for(const p of [a,b])console.log(await p.evaluate(async()=>({bridgeError:AdultClientSync.lastError,language:localStorage.getItem('ah-ui-language'),panel:document.querySelector('#ds-panel-sync')?.innerText.slice(0,1200),status:await(await fetch('/api/github-sync')).json()})));throw e;}finally{await first.close();await second.close();await browser.close();fixture.kill();}
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

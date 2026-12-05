@@ -9,6 +9,8 @@ from pathlib import Path
 import sqlite3
 import sys
 import tempfile
+import threading
+import time
 import types
 import unittest
 from unittest import mock
@@ -73,6 +75,9 @@ class SyncTests(unittest.TestCase):
 
     def tearDown(self):
         for sync in self.clients:
+            sync.close()
+            if sync.thread:
+                sync.thread.join(timeout=3)
             sync.state.db.close()
         self.temp.cleanup()
 
@@ -94,6 +99,35 @@ class SyncTests(unittest.TestCase):
 
     def read(self, sync, name):
         return json.loads((sync.profile / name).read_bytes())
+
+    def wait_idle(self, sync):
+        until = time.monotonic() + 5
+        while sync.status()['running'] and time.monotonic() < until:
+            time.sleep(.01)
+        self.assertFalse(sync.status()['running'])
+
+    def test_only_now_starts_a_run_and_repeated_clicks_are_coalesced(self):
+        client = self.client('first')
+        client.state.set_meta('paused', True)  # Legacy setting must not block a manual run.
+        entered, finish = threading.Event(), threading.Event()
+
+        def run():
+            entered.set()
+            finish.wait(timeout=3)
+
+        with mock.patch.object(client, 'run', side_effect=run) as operation:
+            client.start()
+            client.configure('test-token-value')
+            client.command({'op': 'browser', 'entries': {'local/ah-test': 'new'}})
+            self.assertFalse(entered.wait(.1))
+            client.command({'op': 'now'})
+            self.assertTrue(entered.wait(2))
+            client.command({'op': 'now'})
+            finish.set()
+            self.wait_idle(client)
+            client.command({'op': 'browser', 'entries': {'local/ah-test': 'changed'}})
+            time.sleep(.1)
+            self.assertEqual(operation.call_count, 1)
 
     def test_two_profiles_add_edit_delete_and_restart_credentials(self):
         a, b = self.client('a'), self.client('b')
@@ -212,13 +246,20 @@ class SyncTests(unittest.TestCase):
         last = a.status()['lastSuccess']
         self.write(a, 'settings.json', {'one': 2})
         self.remote.fail_commit = True
-        with mock.patch.object(a.wake, 'wait', side_effect=lambda seconds: a.stop_event.set()):
-            a.worker()
+        a.command({'op': 'now'})
+        self.wait_idle(a)
         status = a.status()
-        self.assertEqual(status['phase'], 'Warten auf erneuten Versuch')
+        self.assertEqual(status['phase'], 'Erneut manuell starten')
         self.assertTrue(status['error'])
         self.assertIsNone(status['activity'])
         self.assertEqual(status['lastSuccess'], last)
+        self.remote.fail_commit = False
+        a.command({'op': 'browser', 'entries': {'local/ah-test': 'changed'}})
+        self.assertFalse(a.status()['running'])
+        self.assertEqual(self.remote.revision, 1)
+        a.command({'op': 'now'})
+        self.wait_idle(a)
+        self.assertEqual(self.remote.revision, 2)
 
     def test_database_changes_are_incremental_and_preserve_json(self):
         a, b = self.client('a'), self.client('b')
@@ -520,7 +561,7 @@ class SyncTests(unittest.TestCase):
         with closing(sqlite3.connect(database)) as db, db:
             db.execute("UPDATE records SET payload='\"imported\"' WHERE bucket='profiles'")
             db.execute("UPDATE records SET payload='\"new user edit\"' WHERE key='two'")
-        b.paused = True
+        b.cancel.set()
         b.restore_pending()
         self.assertFalse(b.state.meta('import-active'))
         with closing(sqlite3.connect(database)) as db:

@@ -7,8 +7,17 @@
     'adultclient-offline-posters': ['posters'],
   };
   const localAllowed = key => /^(ah-|ac-|adultclient\.)/.test(key) && !/^(ah-settings-draft$|ah-cam-fav-imported$|ah-cam-origin:)|(-lease|-heartbeat|-owner|-instance|-restart)$/.test(key);
-  let lastUIChange = 0, lastFavoriteChange = 0, favoriteRefresh, mediaDirty = true;
-  let running = false, previous = new Map(), pendingTimer, enabled = false;
+  const manualLabels = {
+    'Bereit · Nur manueller Abgleich': 'Ready · Manual sync only',
+    'Aktuell · Nur manueller Abgleich': 'Up to date · Manual sync only',
+    'Browserdaten vorbereiten': 'Preparing browser data',
+    'Abgleich anhalten': 'Stop sync',
+    'Abgleich wird angehalten': 'Stopping sync',
+    'Abgleich angehalten': 'Sync stopped',
+    'Erneut manuell starten': 'Start sync again manually',
+  };
+  let lastUIChange = 0, lastFavoriteChange = 0, favoriteRefresh;
+  let previous = new Map(), browserPass;
   const request = async body => {
     const response = await fetch('/api/github-sync', body ? {
       method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
@@ -89,7 +98,7 @@
         for(const store of stores){
           if(store==='parts')continue;
           const part=prefix+store+'/';
-          if(['media','posters'].includes(store)&&(!mediaDirty||playing())){
+          if(['media','posters'].includes(store)&&playing()){
             for(const key of previous.keys())if(key.startsWith(part)||store==='media'&&key.startsWith(prefix+'parts/'))yield [key,undefined];
             continue;
           }
@@ -175,18 +184,20 @@
       });
     } finally {db.close();}
   }
-  async function tick() {
-    if (running || document.hidden || !enabled) return;
-    running=true;
+  function tick() {
+    if (!browserPass) browserPass=exchangeBrowserData().finally(()=>{browserPass=null;});
+    return browserPass;
+  }
+  async function exchangeBrowserData() {
     try {
       const seen=new Set(),next=new Map(previous),deleted=[];
       const batchId=crypto.randomUUID();
-      let result={pending:{}},batch={},size=0;
+      let result,batch={},size=0;
       async function send(remove=[],final=false){
         const reply=await request({op:'browser',entries:batch,deleted:remove,active:playing(),batch:batchId,final});
         void refreshFavorites(reply.uiChangedAt);
-        if(reply.busy){setTimeout(tick,5000);return false;}
-        Object.assign(result.pending,reply.pending);result.uiChangedAt=reply.uiChangedAt;result.more=reply.more;
+        if(reply.busy)return false;
+        result=reply;
         batch={};size=0;return true;
       }
       for await(const [key,value] of collect()){
@@ -195,14 +206,13 @@
         const signature=await fingerprint(value);
         if(previous.get(key)===signature)continue;
         const bytes=JSON.stringify({[key]:value}).length;
-        if(size&&size+bytes>8*1024*1024&&!await send())return;
+        if(size&&size+bytes>8*1024*1024&&!await send())return false;
         batch[key]=value;size+=bytes;next.set(key,signature);
       }
       for(const key of previous.keys())if(!seen.has(key)){deleted.push(key);next.delete(key);}
-      if(!await send(deleted,true))return;
+      if(!await send(deleted,true))return false;
       previous=next;
-      if(!playing())mediaDirty=false;
-      if (!playing()) {
+      while (!playing()) {
         if(result.uiChangedAt && result.uiChangedAt>lastUIChange){const studio=root.SettingsStudio?.instance;if(studio&&!studio.dirty&&!studio.saving){await studio.reloadSaved();lastUIChange=result.uiChangedAt;}}
         const acknowledged={};
         for (const [key,value] of Object.entries(result.pending||{})) {
@@ -210,11 +220,16 @@
           if(value==null)previous.delete(key);else previous.set(key,await fingerprint(value));
         }
         if (Object.keys(acknowledged).length) await request({op:'ack',entries:acknowledged});
-        if(result.more)setTimeout(tick,1000);
+        if(!result.more)break;
+        result=await request({op:'browser'});
+        if(result.busy)return false;
       }
       root.AdultClientSync.lastError='';
-    } catch(error) {root.AdultClientSync.lastError=error.message;}
-    finally {running=false;}
+      return true;
+    } catch(error) {
+      root.AdultClientSync.lastError=error.message;
+      throw error;
+    }
   }
   const element=(tag,text)=>{const n=document.createElement(tag);if(text)n.textContent=text;return n;};
   async function mount(host) {
@@ -272,9 +287,9 @@
     form.append(element('p','Wähle auf GitHub nur „AdultClient-Daten“ aus und füge den erstellten Zugang hier ein.'),tokenLink,token,submit,manualKey);
     manual.append(element('summary','GitHub-Zugang eingeben'),form);
 
-    let state, editing=false, connecting=false, actionError='', requestedAt=0, refreshSequence=0;
+    let state, editing=false, connecting=false, actionError='', preparing=false, followBrowser=false, refreshSequence=0;
     const locale=()=>root.AppI18n?.locale();
-    const translate=text=>root.AppI18n?.t(text)||text;
+    const translate=text=>(root.AppI18n?.language==='en'&&manualLabels[text])||root.AppI18n?.t(text)||text;
     const number=value=>value.toLocaleString(locale(),{maximumFractionDigits:1});
     function size(bytes) {
       if(bytes>=1e9)return number(bytes/1e9)+' GB';
@@ -285,22 +300,26 @@
       if((root.AppI18n?.original(node)??node.textContent)!==text)node.textContent=text;
     }
     function renderProgress() {
-      const active=state?.connected&&!state.paused&&!state.error ? state.activity : null;
-      if(active || state?.paused || state?.error || (state?.lastSuccess||0)*1000>=requestedAt || Date.now()-requestedAt>12000)requestedAt=0;
-      const waitingForBrowser=state?.connected&&!state.paused&&!state.error&&state.browserPending>0;
+      const active=state?.running ? state.activity : null;
+      const waitingForBrowser=followBrowser&&state?.connected&&!state.running&&state.browserPending>0;
       const browserBusy=!active&&waitingForBrowser&&!playing();
       let phase=state?.phase||'Verbindung wird geprüft …';
       if(connecting)phase='Verbindung mit GitHub herstellen';
       else if(!state?.connected)phase='Dieser PC ist noch nicht verbunden';
-      else if(state.paused)phase='Automatischer Abgleich pausiert';
-      else if(requestedAt&&!active)phase='Abgleich starten';
+      else if(state.canceling)phase='Abgleich wird angehalten';
+      else if(preparing)phase='Browserdaten vorbereiten';
       else if(browserBusy)phase='Browserdaten übernehmen';
       else if(!active&&waitingForBrowser)phase='Browserdaten warten auf eine Wiedergabepause';
-      else if(phase==='Aktuell')phase='Aktuell · Automatischer Abgleich aktiv';
+      else if(phase==='Aktuell')phase='Aktuell · Nur manueller Abgleich';
+      else if(phase==='Bereit')phase='Bereit · Nur manueller Abgleich';
       const conflicts=state?.conflicts||0;
-      writeText(status,phase+(conflicts?' · '+conflicts+' '+translate(conflicts===1?'Konflikt':'Konflikte'):''));
+      writeText(status,translate(phase)+(conflicts?' · '+conflicts+' '+translate(conflicts===1?'Konflikt':'Konflikte'):''));
 
-      meter.hidden=!(connecting||requestedAt||active||browserBusy);
+      meter.hidden=!(connecting||preparing||state?.running||browserBusy);
+      now.disabled=preparing||!!state?.running;
+      cancel.hidden=!state?.running;
+      cancel.disabled=!!state?.canceling;
+      writeText(cancel,translate('Abgleich anhalten'));
       const details=[];
       if(active?.total>0){
         const unit=active.kind==='download'?'Datenpakete':active.kind==='upload'?'Datenbereiche':'Einträge';
@@ -333,20 +352,25 @@
       if(sequence!==refreshSequence)return;
       state=next;
       void refreshFavorites(state.uiChangedAt);
-      if(!connecting)enabled=state.connected;
       renderProgress();
       error.textContent=actionError||state.error||root.AdultClientSync.lastError||'';
       connected.hidden=!state.connected;
       setup.hidden=state.connected&&!editing;
       chooseFile.hidden=state.connected;
       manualKey.hidden=state.connected;
-      pause.textContent=state.paused?'Abgleich fortsetzen':'Abgleich pausieren';
+    }
+
+    async function finishBrowser() {
+      if(!followBrowser || state?.running || playing())return;
+      if(state?.browserPending && !await tick())return;
+      followBrowser=false;
+      await refresh();
     }
 
     async function perform(action) {
       actionError=error.textContent='';
       try { await action(); await refresh(); }
-      catch(failure) { requestedAt=0; renderProgress(); actionError=error.textContent=failure.message; }
+      catch(failure) { renderProgress(); actionError=error.textContent=failure.message; }
     }
     function button(label,action) {
       const control=element('button',label);
@@ -354,7 +378,7 @@
       control.onclick=async()=>{
         control.disabled=true;
         try { await perform(action); }
-        finally { control.disabled=false; }
+        finally { control.disabled=false; renderProgress(); }
       };
       return control;
     }
@@ -372,8 +396,6 @@
           catch { throw Error('Diese Datei ist keine AdultClient-Einrichtungsdatei.'); }
           if(!setupFile || typeof setupFile!=='object' || Array.isArray(setupFile))throw Error('Diese Datei ist keine AdultClient-Einrichtungsdatei.');
         }
-        enabled=true;
-        await tick();
         try {
           state=await request({op:useSaved?'connect-saved':'connect',token:useSaved?undefined:token.value.trim(),
             key:key.value.trim()||null,setup:setupFile});
@@ -386,7 +408,6 @@
         manual.open=manualKey.open=false;
       } finally {
         connecting=false;
-        enabled=!!state?.connected;
         saved.disabled=submit.disabled=false;
       }
     }
@@ -407,18 +428,28 @@
       setTimeout(()=>URL.revokeObjectURL(url),10000);
     });
     download.classList.add('primary');
-    const pause=button('Abgleich pausieren',()=>request({op:'pause',paused:!state?.paused}));
+    const cancel=button('Abgleich anhalten',()=>request({op:'cancel'}));
     const now=button('Jetzt abgleichen',async()=>{
-      if(state?.paused)throw Error('Setze den Abgleich unter „Weitere Optionen“ zuerst fort.');
-      requestedAt=Date.now();
+      preparing=true;
       renderProgress();
-      await tick();
-      await request({op:'now'});
+      try {
+        if(!await tick())throw Error('Auf diesem PC läuft bereits ein Abgleich.');
+        state=await request({op:'now'});
+        followBrowser=true;
+      } finally {
+        preparing=false;
+        renderProgress();
+      }
+      while(state.running){
+        await new Promise(resolve=>setTimeout(resolve,1200));
+        await refresh();
+      }
+      await finishBrowser();
     });
     const options=element('details');
     const controls=element('div');
     controls.className='row';
-    controls.append(pause,
+    controls.append(
       button('GitHub-Zugang erneuern',()=>{editing=true;setup.hidden=false;manual.open=true;token.focus();}),
       button('Konflikte ansehen',async()=>{
         const {items}=await request({op:'conflicts'});
@@ -445,7 +476,7 @@
     options.append(element('summary','Weitere Optionen'),controls,result,repository);
     const actions=element('div');
     actions.className='row';
-    actions.append(download,now);
+    actions.append(download,now,cancel);
     connected.append(actions,element('p','Nimm die Datei privat mit und wähle sie auf PC 2 unter Einstellungen → Synchronisierung.'),options);
     section.append(element('h3','Private GitHub-Synchronisierung'),status,meter,personalReady,lastCheck,lastTransfer,error,connected,setup);
     host.append(section);
@@ -454,7 +485,7 @@
       if(!host.isConnected)return;
       const visible=!document.hidden&&!host.closest('[hidden], .hidden');
       if(visible){
-        try { await refresh(); }
+        try { await refresh(); await finishBrowser(); }
         catch {
           meter.hidden=true;
           writeText(status,'Abgleichstatus nicht erreichbar');
@@ -466,10 +497,4 @@
     setTimeout(poll,meter.hidden?5000:1200);
   }
   root.AdultClientSync={mount,tick,lastError:'',encode,decode,localAllowed};
-  request().then(s=>{enabled=s.connected;if(enabled){void refreshFavorites(s.uiChangedAt);tick();}}).catch(()=>{});
-  setInterval(tick,30000);
-  setInterval(()=>{mediaDirty=true;},300000);
-  root.addEventListener('adultclient-media-changed',()=>{mediaDirty=true;});
-  root.addEventListener('storage',()=>{clearTimeout(pendingTimer);pendingTimer=setTimeout(tick,3000);});
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick();});
 })(globalThis);
