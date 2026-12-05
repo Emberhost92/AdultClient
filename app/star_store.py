@@ -83,6 +83,12 @@ class StarStore:
     def encode(value):
         return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
+    @staticmethod
+    def decode(payload):
+        if isinstance(payload, bytes) and payload.startswith(b"AHZ1"):
+            payload = zlib.decompress(payload[4:])
+        return json.loads(payload)
+
     def load(self):
         with self.lock:
             if self.state is not None:
@@ -181,17 +187,17 @@ class StarStore:
             row = self.db.execute("SELECT payload FROM cache WHERE kind=? AND key=? AND expires>?", (kind, key, time.time())).fetchone()
         if not row:
             return None
-        payload = row[0]
-        if isinstance(payload,bytes) and payload.startswith(b"AHZ1"):
-            payload = zlib.decompress(payload[4:])
-        return json.loads(payload)
+        return self.decode(row[0])
 
     def read_rows(self, query, parameters=()):
+        return list(self.iter_rows(query, parameters))
+
+    def iter_rows(self, query, parameters=()):
         """A WAL snapshot for large projections without holding the writer lock."""
         from pathlib import Path
         connection = sqlite3.connect(Path(self.path).resolve().as_uri()+"?mode=ro", uri=True, timeout=5)
         try:
-            return connection.execute(query, parameters).fetchall()
+            yield from connection.execute(query, parameters)
         finally:
             connection.close()
 

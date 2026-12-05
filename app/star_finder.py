@@ -306,7 +306,7 @@ class StarFinder:
                             pages=0
                             while True:
                                 self.runtime.wait('enrichment')
-                                more=self.expand_images(ident,name);pages+=1
+                                more=self.expand_images(ident, name, refresh=pages == 0);pages+=1
                                 row['note']=str(pages)+' Galerie-Prüfschritte abgeschlossen'
                                 publish(row['note'])
                                 if not more:break
@@ -371,40 +371,53 @@ class StarFinder:
                 self.status[ident] = {**self.status.get(ident,{}),"pending":False,"finished":time.time()}
 
     def sources_due(self, ident):
-        old = self.runtime.store.cached("sources",ident) or {}
-        sources = old.get("sources") or {}
+        record = self.runtime.store.cached("sources", ident) or {}
+        return bool(self.pending_sources(record.get("sources", {})))
+
+    def pending_sources(self, sources):
+        now = time.time()
+        pending = []
         for config in self.sources.catalog():
-            if config['id'] in ('stashdb','fansdb'):
+            source = config['id']
+            if source in ('stashdb', 'fansdb') or not config.get("configured"):
                 continue
-            if not config.get("configured"):
+            row = sources.get(source)
+            if not row or row.get("status") == "unconfigured":
+                pending.append(source)
                 continue
-            row = sources.get(config["id"]) or {}
-            status = row.get("last_error") or ("partial" if row.get("partial_errors") or row.get('partial') or row.get('images_status')=='partial' else row.get("status"))
-            delay = 7*86400 if status in ("missing","ambiguous") else 3600 if status not in ("matched",None) else max(86400,self.runtime.interval())
-            if time.time()-float(row.get("checked_at") or row.get("last_attempt") or row.get("at") or 0)>delay:
-                return True
-        return False
+            status = row.get("last_error") or ("partial" if row.get("partial_errors") or row.get('partial') or row.get('images_status') == 'partial' else row.get("status"))
+            if status in ("matched", "missing", "ambiguous") or (not status and row.get("ok")):
+                continue
+            checked = float(row.get("checked_at") or row.get("last_attempt") or row.get("at") or 0)
+            if now >= max(checked + 600, float(row.get("retry_at") or 0)):
+                pending.append(source)
+        return pending
 
     def enrich_sources(self, ident, name, force=False, only=None):
         # Shared by the complete background catalogue and on-demand profiles.
         with self.runtime.key_lock("sources:"+ident):
-            if not force and not self.sources_due(ident):
+            old = self.runtime.store.cached("sources", ident) or {"sources":{}}
+            if force or only:
+                targets = [only]
+            else:
+                targets = self.pending_sources(old["sources"])
+            if not targets:
                 return
             profile = self.get_profile({"id":ident,"name":name})
             if profile.get("underage"):
                 return
-            old = self.runtime.store.cached("sources",ident) or {"sources":{}}
             profile["source_ids"] = {key:row["entity"] for key,row in old["sources"].items() if row.get("ok") and row.get("entity")}
             with self.runtime.store.lock:
                 profile['source_ids'].update(dict(self.runtime.store.db.execute('SELECT source,entity FROM source_catalog WHERE profile=?',(ident,))))
             # Source-published explicit IDs also corroborate subsequent providers.
             for source in profile.get('sources') or []:
                 if source.get('ok') and source.get('entity'):profile['source_ids'][source['id']]=source['entity']
-            for source in (self.sources.collect(profile,only=only) if only else self.sources.collect(profile)):
+            results = (row for target in targets for row in self.sources.collect(profile, only=target))
+            for source in results:
                 previous = old["sources"].get(source["id"],{})
                 checked = time.time()
                 if previous.get("ok") and not source.get("ok"):
-                    old["sources"][source["id"]] = {**previous,"last_error":source.get("status"),"last_attempt":checked,"checked_at":checked}
+                    old["sources"][source["id"]] = {**previous,"last_error":source.get("status"),"last_attempt":checked,"checked_at":checked,"retry_at":source.get("retry_at")}
                 else:
                     if source.get("ok") and source.get("description")==previous.get("description") and previous.get("description_de"):
                         source = {**source,"description_de":previous["description_de"],"translated_at":previous.get("translated_at")}
@@ -438,14 +451,12 @@ class StarFinder:
             self.filters.invalidate()
 
     def translation_targets(self):
-        with self.runtime.store.lock:
-            keys=[row[0] for row in self.runtime.store.db.execute("SELECT key FROM cache WHERE kind='sources'")]
-        found=[]
-        for ident in keys:
-            record=self.runtime.store.cached("sources",ident) or {}
-            if any(row.get("ok") and row.get("description") and row.get("language")!="de" and not row.get("description_de") for row in source_rows(record)):
-                found.append((ident,record.get("name") or ""))
-        return found
+        store = self.runtime.store
+        for ident, payload in store.iter_rows("SELECT key,payload FROM cache WHERE kind='sources' AND expires>?", (time.time(),)):
+            record = store.decode(payload)
+            rows = [row for row in source_rows(record) if row.get("ok") and row.get("description") and row.get("language") != "de"]
+            if rows:
+                yield ident, record.get("name") or "", any(not row.get("description_de") for row in rows)
 
     def translate_sources(self, ident):
         with self.runtime.key_lock("sources:"+ident):
@@ -496,7 +507,7 @@ class StarFinder:
         state=self.status.get("images:"+ident,{})
         return {"ok":True,"items":items,"from":start,"next":start+len(page),"total":len(originals),"more":more,"remote_more":bool(rec.get("image_next")) or "image_next" not in rec or any(row.get("image_continue") for row in source_rows(extra)),"pending":state.get("pending",False),"error":state.get("error","")}
 
-    def expand_images(self,ident,name):
+    def expand_images(self, ident, name, refresh=False):
         """One durable background turn, without a fixed lifetime page limit."""
         with self.runtime.key_lock('sources:'+ident):
             record=self.runtime.store.cached('sources',ident) or {}
@@ -509,18 +520,26 @@ class StarFinder:
                     source.update(images=list(images.values()),image_continue=page.get('image_continue'))
                     self.runtime.store.cache('sources',ident,record,10**12);self.save_source_coverage(ident,record)
         rec=self.app._star_extra_get(ident) or {}
-        if not rec or self.app._star_extra_stale(rec):
+        if self.app._babe_library_pending(ident):
             self.app._star_enrich(ident,name,log=False)
             rec=self.app._star_extra_get(ident) or {}
-        if not rec.get('ok'):
+        if not rec.get('ok') and self.app._star_more_needs(ident):
             self.app._star_more_one(ident,name,prefetch=0)
             rec=self.app._star_extra_get(ident) or {}
-        if rec.get('ok') and (rec.get('gallery_rev')!=2 or time.time()-float(rec.get('gallery_index_at') or 0)>self.runtime.interval()):
-            found=self.app._star_freeones_galleries(name)
-            if found is None:raise SourceError('source-error')
-            rec={**rec,'image_next':list(dict.fromkeys(list(rec.get('image_next') or [])+found)),
-                 'image_pages_seen':[],'gallery_rev':2,'gallery_index_at':time.time()}
-            self.app._star_extra_put(ident,rec,save=True)
+        if rec.get('ok') and (refresh or rec.get('gallery_rev') != 2):
+            if refresh or 'image_next' not in rec:
+                found = self.app._star_freeones_galleries(name)
+                if found is None:
+                    raise SourceError('source-error')
+            else:
+                found = []
+            with self.app._star_gallery_lock:
+                rec = self.app._star_extra_get(ident) or rec
+                pages = list(dict.fromkeys(list(rec.get('image_next') or []) + found))
+                rec = {**rec, 'image_next':pages, 'image_full':not pages,
+                       'image_pages_seen':[] if refresh else rec.get('image_pages_seen', []),
+                       'gallery_rev':2, 'gallery_index_at':time.time()}
+                self.app._star_extra_put(ident, rec, save=True)
         if rec.get('image_next'):
             previous=rec['image_next'];self.app._star_gallery_step(ident)
             rec=self.app._star_extra_get(ident) or {}
