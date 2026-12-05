@@ -92,7 +92,11 @@ Heruntergeladene Videos und Videoaufnahmen bleiben lokal; ihre Einträge werden
 als Angaben ohne Videodatei übertragen. Lokale Ordner und laufende Jobs bleiben
 auf dem ursprünglichen PC.
 
-Wenn auf dem ersten PC „Aktuell“ steht, ist er bereits eingerichtet. Wähle dort
+Der Abgleich startet mit **Jetzt abgleichen**. Das gilt auch direkt nach dem
+Verbinden eines PCs und nach einem fehlgeschlagenen Lauf. Mit **Abgleich anhalten**
+kannst du einen laufenden Abgleich stoppen.
+
+Wenn auf dem ersten PC **Aktuell** steht, ist er bereits eingerichtet. Wähle dort
 **Einrichtungsdatei für PC 2 speichern**. Nimm die Datei privat mit und wähle sie
 auf PC 2 unter **Einstellungen → Synchronisierung** aus. Mit **Gespeicherten
 GitHub-Zugang verwenden** übernimmt AdultClient eine für Git gespeicherte

@@ -52,7 +52,7 @@
     async syncDialog(){const {dialog,body}=this.dialog('Erfassung und Datenabdeckung'),s=await this.api('collector-status');body.append(text('p','Solange ein Live-Menü oder eine Singlecam geöffnet ist, arbeitet eine gemeinsame Erfassung für alle sechs Hoster. Raumlisten werden laufend aktualisiert und weitere Ergebnisseiten nach und nach gelesen. Cover bleiben dauerhaft auf diesem PC; öffentliche Profile werden ergänzt. Beim Verlassen des Live-Bereichs endet die Erfassung nach kurzer Nachlaufzeit. Es werden keine Streams aufgenommen.'),this.factTable([['Modelbestand',s.total],['Dauerhafte Bildcover',s.covers],['Öffentliche Profile',s.profiles],['Datenbankzuordnungen',s.biographies||0],['Vorschläge zur Bestätigung',s.biographySuggestions||0],['Erfassung',s.active?'Aktiv':'Pausiert']]));for(const [site,row] of Object.entries(s.sites))body.append(text('h4',M.label(site)),this.factTable([['Letzter erfolgreicher Abruf',M.date(row.last)],['Gelesene Listenseiten',row.pages],['Hinweis',row.error||'Öffentliche Listenausschnitte; nicht gelistete Models gelten nicht automatisch als offline.']]));body.append(text('p','Nicht jeder Hoster veröffentlicht jede Information. Fehlende Angaben werden nicht erfunden. Geschützte Konto-, Zahlungs- und Trinkgelddaten gehören nicht zum öffentlichen Modelprofil.'),button('Erfassungsstand aktualisieren',this.command(async()=>{dialog.close();await this.syncDialog();})));}
     async background(){if(document.hidden||this.store?.value.private||!this.ctx||document.querySelector('#view-live')?.classList.contains('hidden')&&!document.body.classList.contains('live-single-open'))return;if(this.backgroundBusy)return;this.backgroundBusy=true;try{const config=await this.api('config-read');if(config.config.rules.some(r=>r.enabled)){await this.syncMetrics();const result=await this.api('rules-run',{metrics:this.metricsToken});if(result.results.length&&this.active){this.notify(result.results.map(r=>r.name+': '+r.count+' passende Models').join(' · '));await this.refresh(false);}}}catch(e){if(this.active)this.error(e);}finally{this.backgroundBusy=false;}}
     build(){this.panel.replaceChildren();this.panel.classList.add('lm-models');this.notice=text('p','',{class:'lm-notice',hidden:true,role:'status'});this.providers=el('div',{class:'lm-providers','aria-label':'Hosterauswahl'});this.metrics=el('div',{class:'lm-summary'});this.viewSelect=select('Modelbestand',this.filters.view,M.VIEWS,v=>{this.filters.view=v;this.refresh();});this.search=el('input',{type:'search',id:'lm-search','aria-label':'Models durchsuchen',placeholder:'Name, Thema, öffentliche/eigene Tags oder private Notizen',value:this.filters.query,oninput:e=>{this.filters.query=e.target.value;clearTimeout(this.searchTimer);this.searchTimer=setTimeout(()=>this.refresh(),250);}});this.sort=select('Sortierung',this.filters.sort,M.SORTS,v=>{this.filters.sort=v;this.refresh();});this.savedSelect=select('Gespeicherte Sammlung','', [['','Aktuelle freie Suche']],()=>{});this.filterButton=button('Filter',()=>this.filterDialog());this.activeChips=el('div',{class:'lm-chips','aria-label':'Aktive Filter'});this.selectionNode=el('div',{class:'lm-selection'});this.grid=el('div',{id:'cam-model-grid',class:'lm-grid',role:'list','aria-label':'Modeltreffer'});this.loadingNote=text('p','',{role:'status',class:'lm-coverage'});this.pager=el('div',{class:'lm-pager'});
-      this.syncNote=text('p','Die Bibliothek wird im gesamten Live-Bereich automatisch ergänzt.',{class:'lm-sync-note',role:'status'});this.panel.append(el('div',{class:'lm-heading'},text('h3','Models'),button('Status aktualisieren',this.command(()=>this.updateStatus())),button('Neu lesen',this.command(()=>this.refresh(false))),button('Erfassung und Datenabdeckung',this.command(()=>this.syncDialog()))),text('p','Deine Bibliothek über alle sechs Hoster. Speichern, Favoriten und Merkliste sind lokale Kennzeichnungen. Offizielles Following bleibt davon getrennt.',{class:'lm-intro'}),this.syncNote,this.providers,this.metrics,el('div',{class:'lm-toolbar'},this.viewSelect,this.search,this.sort,select('Pro Seite',this.size,[12,18,24,36,48,72,120,240].map(n=>[n,n]),v=>{this.size=Number(v);this.refresh();}),this.filterButton,button('Ansicht',()=>this.appearanceDialog())),this.activeChips,el('details',{class:'lm-tools'},text('summary','Organisation und Werkzeuge'),el('div',{class:'lm-actions'},this.savedSelect,button('Sammlungen',()=>this.collectionDialog()),button('Regeln',()=>this.rulesDialog()),button('Öffentliche Profile',()=>this.archiveDialog()),button('Import / Export',()=>this.importExportDialog()),button('Model hinzufügen',()=>this.addDialog()),button('Vergleich (bis 4)',this.command(()=>this.comparison())),button('Letzte Änderung rückgängig',this.command(()=>this.undo())),select('Live-Vorschau',this.ctx.previewMode(),[['off','Aus'],['hover','Nur beim Darüberfahren'],['live','Alle sichtbaren live'],['frames','Standbilder · 1/s']],v=>this.ctx.setPreview(v)),button('Vorschau einstellen',()=>this.previewDialog()))),this.notice,this.selectionNode,this.loadingNote,this.grid,this.pager);
+      this.syncNote=text('p','Die Bibliothek wird im gesamten Live-Bereich automatisch ergänzt.',{class:'lm-sync-note',role:'status'});this.panel.append(el('div',{class:'lm-heading'},text('h3','Models'),button('Status aktualisieren',this.command(()=>this.updateStatus())),button('Neu lesen',this.command(()=>this.refresh(false))),button('Erfassung und Datenabdeckung',this.command(()=>this.syncDialog()))),text('p','Deine Bibliothek über alle sechs Hoster. Speichern, Favoriten und Merkliste sind lokale Kennzeichnungen. Offizielles Following bleibt davon getrennt.',{class:'lm-intro'}),this.syncNote,this.providers,this.metrics,el('div',{class:'lm-toolbar'},this.viewSelect,this.search,this.sort,select('Pro Seite',this.size,[12,18,24,36,48,72,120,240].map(n=>[n,n]),v=>{this.size=Number(v);this.refresh();}),this.filterButton,button('Ansicht',()=>this.appearanceDialog())),this.activeChips,el('details',{class:'lm-tools'},text('summary','Organisation und Werkzeuge'),el('div',{class:'lm-actions'},this.savedSelect,button('Sammlungen',()=>this.collectionDialog()),button('Regeln',()=>this.rulesDialog()),button('Öffentliche Profile',()=>this.archiveDialog()),button('Import / Export',()=>this.importExportDialog()),button('Model hinzufügen',()=>this.addDialog()),button('Live-Vorschaubilder speichern',()=>this.previewArchiveDialog()),button('Vergleich (bis 4)',this.command(()=>this.comparison())),button('Letzte Änderung rückgängig',this.command(()=>this.undo())),select('Live-Vorschau',this.ctx.previewMode(),[['off','Aus'],['hover','Nur beim Darüberfahren'],['live','Alle sichtbaren live'],['frames','Standbilder · 1/s']],v=>this.ctx.setPreview(v)),button('Vorschau einstellen',()=>this.previewDialog()))),this.notice,this.selectionNode,this.loadingNote,this.grid,this.pager);
       this.providerBar();this.applyAppearance();this.presence();}
     providerBar(){this.providers.replaceChildren(button('Alle Hoster',()=>{this.filters.sites=D.SITES.map(r=>r[0]);this.providerBar();this.refresh();},{class:this.filters.sites.length===D.SITES.length?'primary':''}),select('Einzelner Hoster',this.filters.sites.length===1?this.filters.sites[0]:'',[['','Freie Mehrfachauswahl'],...D.SITES],v=>{if(v){this.filters.sites=[v];this.providerBar();this.refresh();}}),...D.SITES.map(([site,label])=>check(label,this.filters.sites.includes(site),on=>{this.filters.sites=on?[...new Set([...this.filters.sites,site])]:this.filters.sites.filter(s=>s!==site);this.providerBar();this.refresh();})));}
     summary(){const s=this.result.summary;this.metrics.replaceChildren(...[['Gesamtbestand',s.total],['Gewählte Hoster',s.selectedTotal],['Persönlich organisiert',s.personal],['Favoriten',s.favorites],['Merkliste',s.watchlist],['Mit Notizen',s.notes],['Eigene Tags',s.localTags],['Live bestätigt',s.live]].map(([label,value])=>el('div',{},text('strong',Number(value).toLocaleString((globalThis.AppI18n?.locale() || 'de-DE'))),text('span',label))));}
@@ -65,7 +65,7 @@
       this.loadingNote.textContent=(this.filters.sites.length?'Hoster: '+this.filters.sites.map(M.label).join(', '):'Kein Hoster ausgewählt')+' · '+data.total.toLocaleString((globalThis.AppI18n?.locale() || 'de-DE'))+' Treffer · '+data.items.length+' auf dieser Seite · Seite '+(data.page+1)+' / '+data.pages+'. Öffentlicher Live-Status gilt nur für Beobachtungen der letzten zwei Minuten; fehlende Daten bleiben unbekannt.';
       this.pager.replaceChildren(button('‹ Vorherige Seite',this.command(()=>this.goPage(this.page-1)),{disabled:data.page<=0}),text('span','Seite '+(data.page+1)+' von '+data.pages),button('Nächste Seite ›',this.command(()=>this.goPage(this.page+1)),{disabled:data.page+1>=data.pages}));if(!data.items.length)this.grid.append(text('p',this.filters.sites.length?'Keine Models passen zu dieser Auswahl. Du kannst einzelne Filter oben entfernen.':'Wähle mindestens einen Hoster.',{class:'lm-empty'}));else this.grid.querySelector('.lm-empty')?.remove();this.ctx.refreshPreviews();this.presence();}
     card(row){const card=el('article',{class:'card lm-card',role:'listitem','data-model':row.id}),open=el('button',{type:'button',class:'cam-open','aria-label':row.name+' öffnen'}),body=el('div',{class:'lm-card-body'});card.append(open,body);this.grid.append(card);this.ctx.bindPreview(card,row);open.onclick=this.command(()=>this.look.imageAction==='details'?this.inspect(this.records.get(row.id)):this.ctx.openSingle(this.records.get(row.id)));this.paintCard(card,row);return card;}
-    paintCard(card,row){card._camRoom=row;card.dataset.lmStatus=row.status;const fields=new Set(this.look.fields),open=card.querySelector('.cam-open');open.hidden=!fields.has('image');this.paintCardImage(card,row);const details=M.details(row),body=card.querySelector('.lm-card-body');body.replaceChildren(el('div',{class:'lm-card-head'},check('Auswählen: '+row.name,this.selection.has(row.id),on=>{if(on&&this.selection.size>=5000){this.notify('Höchstens 5000 Models gleichzeitig auswählen.');this.updateSelection();return;}on?this.selection.add(row.id):this.selection.delete(row.id);this.selectionBar();}),text('small',M.label(row.site))),button(row.name,this.command(()=>this.inspect(row)),{class:'lm-name'}));
+    paintCard(card,row){card._camRoom=row;card.dataset.lmStatus=row.status;const fields=new Set(this.look.fields),open=card.querySelector('.cam-open');open.hidden=!fields.has('image');this.paintCardImage(card,row);const details=M.details(row),body=card.querySelector('.lm-card-body');body.replaceChildren(el('div',{class:'lm-card-head'},check('Auswählen: '+row.name,this.selection.has(row.id),on=>{if(on&&this.selection.size>=5000){this.notify('Höchstens 5000 Models gleichzeitig auswählen.');this.updateSelection();return;}on?this.selection.add(row.id):this.selection.delete(row.id);this.selectionBar();}),text('small',M.label(row.site)),this.officialFollowButton(row)),el('a',{text:row.name,href:this.ctx.profileURL(row),target:'_blank',rel:'noopener noreferrer',class:'lm-name'}));
       for(const [key,label] of M.FIELDS){if(!fields.has(key)||['image','actions','groups','sampleImages','groupAssignment'].includes(key))continue;body.append(el('div',{class:'lm-fact','data-field':key},text('small',label),text('span',details[key]??'Unbekannt')));}
       if(fields.has('groups'))body.append(el('div',{class:'lm-tags'},...(row.groupIds||[]).map(id=>button(this.groups.find(g=>g.id===id)?.name||id,()=>{this.filters.groupIds=[id];this.refresh();},{'data-group-id':id}))));
       if(fields.has('sampleImages')){const count=text('small','Galerie wird geprüft …');body.append(count);this.store.mediaFor(row.id).then(items=>{if(count.isConnected)count.replaceWith(button(items.length+' gespeicherte Medien',()=>this.inspect(row,'gallery')));}).catch(()=>{count.textContent='Galerie derzeit nicht lesbar';});}
@@ -130,9 +130,161 @@
       }finally{clearTimeout(timer);if(current())await this.refresh(false);}
     }
     async updateStatus(){if(this.updating)return;this.updating=true;const sites=[...this.filters.sites];this.notify('Öffentliche Statusausschnitte werden aktualisiert …');const failed=[];try{await this.refreshProviders(sites,failed);this.notify('Öffentliche Ausschnitte aktualisiert. Nicht gelistete Models bleiben unbekannt; sie werden nicht pauschal offline gesetzt.'+(failed.length?' Nicht erreichbar: '+failed.join(', ')+'.':''));}finally{this.updating=false;}}
-    async inspect(row,tab='overview'){if(!row)return;this.presence([row.id]);if(this.inspector?.isConnected){if(!await this.closeInspector())return;}const current=await this.api('records',{ids:[row.id],metrics:this.metricsToken});this.inspected=current.items[0]||row;root.LiveCamAnalytics.recorder.event('info',row.id).catch(()=>{});this.identity=row.id;const {dialog,body}=this.dialog(row.name+' · Modeldetails');this.inspector=dialog;this.inspectorBody=body;this.inspectorTab=tab;dialog.addEventListener('cancel',e=>{if(this.drafts.get(this.identity)?.dirty){e.preventDefault();this.saveInspectorDraft().then(()=>dialog.close()).catch(e=>this.error(e));}});dialog.addEventListener('close',()=>{const draft=this.drafts.get(this.identity);if(draft?.dirty&&!this.store.value.private)this.store.put('cache',draft,'models-draft:'+this.identity).catch(()=>{});this.gallery?.detach();});this.renderInspector();}
+    async inspect(row,tab='overview'){if(!row)return;this.presence([row.id]);if(this.inspector?.isConnected){if(!await this.closeInspector())return;}const current=await this.api('records',{ids:[row.id],metrics:this.metricsToken});this.inspected=current.items[0]||row;root.LiveCamAnalytics.recorder.event('info',row.id).catch(()=>{});this.identity=row.id;const {dialog,body}=this.dialog(row.name+' · Modeldetails');this.inspector=dialog;this.inspectorBody=body;this.inspectorTab=tab;dialog.addEventListener('cancel',e=>{if(this.drafts.get(this.identity)?.dirty){e.preventDefault();this.saveInspectorDraft().then(()=>dialog.close()).catch(e=>this.error(e));}});dialog.addEventListener('close',()=>{const draft=this.drafts.get(this.identity);if(draft?.dirty&&!this.store.value.private)this.store.put('cache',draft,'models-draft:'+this.identity).catch(()=>{});this.gallery?.detach();root.LiveCamProfileVideos.stop();});this.renderInspector();}
+    previewArchiveDialog(){
+      const {dialog,body}=this.dialog('Live-Vorschaubilder speichern');
+      const status=text('p','',{role:'status'});
+      let controller;
+      const stop=button('Abbrechen',()=>controller?.abort(),{disabled:true});
+      const start=button('Speichern starten',this.command(async()=>{
+        this.assertWritable();if(controller)return;
+        controller=new AbortController();const {signal}=controller;
+        start.disabled=true;stop.disabled=false;
+        let saved=0,skipped=0;
+        const paint=label=>status.textContent=label+' · '+saved+' gespeichert · '+skipped+' ohne Bild';
+        paint('Öffentlichen Chaturbate-Katalog lesen');
+        try{
+          let result=await this.api('query',{filters:{sites:['chaturbate'],statuses:['live'],view:'active'},size:240},signal);
+          const query=result.query,pages=result.pages;
+          for(let index=0;index<pages&&!signal.aborted;index++){
+            if(index)result=await this.api('page',{query,page:index},signal);
+            for(let offset=0;offset<result.items.length&&!signal.aborted;offset+=3){
+              this.assertWritable();
+              const batch=await Promise.all(result.items.slice(offset,offset+3).map(row=>this.archivePreview(row,signal)));
+              saved+=batch.filter(value=>value==='saved').length;
+              skipped+=batch.filter(value=>value==='skipped').length;
+              paint('Vorschaubilder laden');
+              if(batch.includes('limited')){paint('Anbieter drosselt die Bildabrufe. Der Lauf wurde angehalten');controller.abort();return;}
+            }
+          }
+          paint(signal.aborted?'Abgebrochen':'Abgeschlossen');
+        }catch(error){if(signal.aborted)paint('Abgebrochen');else throw error;}
+        finally{controller=null;start.disabled=false;stop.disabled=true;}
+      }));
+      dialog.addEventListener('close',()=>controller?.abort(),{once:true});
+      body.append(text('p','Speichert aktuelle öffentliche Chaturbate-Vorschaubilder mit Aufnahmezeit in den jeweiligen Modelgalerien.'),start,stop,status);
+    }
+    async archivePreview(row,signal){
+      if(row.status!=='live' || !row.thumb)return 'skipped';
+      const url=this.ctx.imageURL(row.thumb);
+      if(!url)return 'skipped';
+      let bitmap;
+      try{
+        const result=await fetch(url,{signal:AbortSignal.any([signal,AbortSignal.timeout(10000)])});
+        if(result.status===429)return 'limited';
+        if(!result.ok||!/^image\//i.test(result.headers.get('Content-Type')||''))return 'skipped';
+        const input=await result.blob();
+        if(input.size>8*1024*1024)return 'skipped';
+        bitmap=await createImageBitmap(input);
+      }catch{ return signal.aborted?'cancelled':'skipped'; }
+      try{
+        const scale=Math.min(1,480/bitmap.width,270/bitmap.height);
+        const width=Math.max(1,Math.round(bitmap.width*scale)),height=Math.max(1,Math.round(bitmap.height*scale));
+        const canvas=el('canvas',{width,height});canvas.getContext('2d').drawImage(bitmap,0,0,width,height);
+        const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.84));
+        if(signal.aborted)return 'cancelled';
+        if(!blob?.size)return 'skipped';
+        this.assertWritable();
+        const id='media_'+D.id();
+        const entry={id,model:row.id,created:Date.now(),mime:'image/jpeg',format:'jpg',type:'image',number:1,
+          width,height,size:blob.size,duration:0,parts:1,complete:true,source:'public-live-preview'};
+        await this.store.putMedia(entry,[{id:id+'/0',capture:id,part:0,blob}]);
+        return 'saved';
+      }finally{bitmap.close();}
+    }
     async closeInspector(){const draft=this.drafts.get(this.identity);if(draft?.dirty){try{await this.saveInspectorDraft();}catch(e){this.error(e);return false;}}this.inspector?.close();return true;}
-    renderInspector(){const row=this.inspected,body=this.inspectorBody,id=row.id;this.gallery?.detach();body.replaceChildren(el('div',{class:'lm-actions'},button('‹ Voriges',this.command(()=>this.inspectorMove(-1))),button('Nächstes ›',this.command(()=>this.inspectorMove(1))),text('strong',M.label(row.site)+' · '+row.name),button('Singlecam',this.command(async()=>{if(await this.closeInspector())this.ctx.openSingle(row);})),button('Multicam',this.command(()=>this.ctx.addMulti(row))),link('Offizieller Raum',D.publicURL(id))),el('div',{class:'lm-tabs',role:'tablist'},...[['overview','Übersicht'],['profile','Öffentliches Profil'],['organization','Organisation'],['activity','Aktivität'],['similar','Ähnliche Models'],['gallery','Galerie']].map(([key,name])=>button(name,this.command(async()=>{if(this.inspectorTab==='organization'&&key!=='organization'&&this.drafts.get(id)?.dirty)await this.saveInspectorDraft();this.inspectorTab=key;this.renderInspector();}),{role:'tab','aria-selected':key===this.inspectorTab}))));const content=el('section',{class:'lm-inspector-content',role:'tabpanel','aria-label':this.inspectorTab});body.append(content);if(this.inspectorTab==='overview'){this.overview(content,row);}else if(this.inspectorTab==='organization')this.organization(content,row);else if(this.inspectorTab==='profile')this.profileView(content,row);else if(this.inspectorTab==='activity')this.activityView(content,row);else if(this.inspectorTab==='similar')this.similar(content,row);else if(this.inspectorTab==='gallery')this.galleryView(content,row);}
+    officialFollowButton(row){
+      if(row.site!=='chaturbate')return null;
+      let followed=!!row.accountFav;
+      const control=button('',this.command(async()=>{
+        this.assertWritable();
+        control.disabled=true;
+        try{
+          const result=await this.ctx.changeOfficialFollow(row.name,!followed);
+          followed=result.following;
+          if(this.inspected?.id===row.id)this.inspected.accountFav=followed;
+          paint();
+          this.notify(followed?'Chaturbate-Follow bestätigt.':'Chaturbate-Follow entfernt.');
+          this.changeBus?.postMessage({following:true});
+          await this.refresh(false);
+        }finally{control.disabled=false;}
+      }),{class:'lm-official-follow'});
+      function paint(){
+        const label=followed?'Chaturbate nicht mehr folgen':'Auf Chaturbate folgen';
+        control.textContent=followed?'★':'☆';
+        control.setAttribute('aria-label',label);
+        control.setAttribute('aria-pressed',String(followed));
+        control.title=label;
+      }
+      paint();
+      return control;
+    }
+    async mountProfile(panel,ctx,identity){
+      this.leaveProfile();
+      const request=new AbortController();this.profileRequest=request;
+      await this.initialize(ctx);
+      if(request.signal.aborted)return;
+      const room=D.room(identity);
+      if(!room)throw Error('Diese Profiladresse ist ungültig.');
+      const [records,metadata]=await Promise.all([
+        this.api('records',{ids:[identity]},request.signal),
+        ctx.get('/api/cam-library?part=meta',{signal:request.signal}),
+      ]);
+      if(request.signal.aborted)return;
+      const stored=this.store.value.models[identity]||{};
+      const row=records.items.find(item=>item.id===identity)||{...room,id:identity,personal:{},groupIds:[],status:'unknown'};
+      this.inspected={...row,...Object.fromEntries(['watchMs','sessions','firstVisit','lastVisit','longestSession','byDay','byHour'].filter(key=>stored[key]!=null && row[key]==null).map(key=>[key,stored[key]]))};
+      this.groups=metadata.groups||[];this.identity=identity;this.inspectorTab='overview';
+      this.profileTitle=document.title;
+      document.title=(row.displayName||row.name)+' · Adult Client';
+      this.notice=text('p','',{class:'lm-notice',role:'status',hidden:true});
+      this.profileBody=el('div',{class:'cam-profile-body'});
+      this.profileBody.append(this.notice);
+      panel.replaceChildren(el('div',{class:'cam-model-profile'},
+        button('‹ Zurück zu Models',this.command(async()=>{if(await this.closeInspector())ctx.goModels();})),
+        text('p',M.label(row.site),{class:'muted'}),text('h3',row.displayName||row.name),
+        el('div',{class:'lm-actions'},button('Singlecam öffnen',this.command(async()=>{if(await this.closeInspector())ctx.openSingle(this.inspected);})),this.officialFollowButton(this.inspected),button('Zur Multicam',this.command(()=>ctx.addMulti(this.inspected))),link('Offizieller Raum',D.publicURL(identity))),
+        this.profileBody));
+      this.renderProfileDetails(this.profileBody);
+    }
+    leaveProfile(){
+      if(!this.profileRequest)return;
+      root.LiveCamProfileVideos.stop();
+      this.profileRequest.abort();this.profileRequest=null;
+      if(this.profileTitle){document.title=this.profileTitle;this.profileTitle='';}
+      const draft=this.drafts.get(this.identity);
+      if(draft?.dirty&&!this.store?.value.private)this.store.put('cache',draft,'models-draft:'+this.identity).catch(()=>{});
+      this.gallery?.detach();this.profileBody=null;
+    }
+    renderProfileDetails(body){
+      const row=this.inspected,id=row.id;
+      root.LiveCamProfileVideos.stop();
+      this.gallery?.detach();
+      body.querySelector('.lm-tabs')?.remove();
+      body.querySelector('.lm-inspector-content')?.remove();
+      const tabs=[['overview','Übersicht'],['profile','Öffentliches Profil'],['organization','Organisation'],['activity','Aktivität'],['similar','Ähnliche Models'],['gallery','Galerie']];
+      if(row.site==='chaturbate')tabs.push(['videos','Videos']);
+      if(!tabs.some(([key])=>key===this.inspectorTab))this.inspectorTab='overview';
+      const controls=el('div',{class:'lm-tabs',role:'tablist'},...tabs.map(([key,name])=>button(name,this.command(async()=>{
+        if(this.inspectorTab==='organization'&&key!=='organization'&&this.drafts.get(id)?.dirty)await this.saveInspectorDraft();
+        this.inspectorTab=key;this.renderProfileDetails(body);
+      }),{role:'tab','aria-selected':key===this.inspectorTab})));
+      const content=el('section',{class:'lm-inspector-content',role:'tabpanel','aria-label':tabs.find(([key])=>key===this.inspectorTab)?.[1]});
+      body.append(controls,content);
+      const render={overview:'overview',profile:'profileView',organization:'organization',activity:'activityView',similar:'similar',gallery:'galleryView'}[this.inspectorTab];
+      const show=this.inspectorTab==='videos'?()=>root.LiveCamProfileVideos.render(this,content,row):async()=>{await this[render](content,row);if(content.isConnected&&render==='activityView'&&row.site==='chaturbate')root.LiveCamTrends.model(this,content,row);};
+      Promise.resolve().then(()=>{if(content.isConnected)return show();}).catch(error=>{if(content.isConnected)this.error(error);});
+    }
+    renderInspector(){
+      const row=this.inspected,body=this.inspectorBody,id=row.id;
+      body.replaceChildren(el('div',{class:'lm-actions'},
+        button('‹ Voriges',this.command(()=>this.inspectorMove(-1))),button('Nächstes ›',this.command(()=>this.inspectorMove(1))),
+        text('strong',M.label(row.site)+' · '+row.name),
+        button('Singlecam',this.command(async()=>{if(await this.closeInspector())this.ctx.openSingle(row);})),
+        button('Multicam',this.command(()=>this.ctx.addMulti(row))),
+        link('Offizieller Raum',D.publicURL(id))));
+      this.renderProfileDetails(body);
+    }
     overview(content,row){const values=M.details(row),id=row.id;
       if(row.cover||row.thumb)content.append(el('img',{src:this.ctx.imageURL(row.cover||row.thumb),alt:row.name+' · '+M.label(row.site),class:'lm-inspector-cover',loading:'lazy'}));
       content.append(text('p',values.organization),text('h4','Öffentliche Raumdaten'),this.factTable([['Anbieter',M.label(row.site)],['Anzeigename',row.displayName||row.name],['Raumthema',values.subject],['Status',values.liveStatus],['Zuletzt beobachtet',M.date(row.seen)],['Zuschauer',row.viewers],['Follower',row.followers],['Land',row.country||null],['Öffentlicher Ort',row.place||null],['Bekanntes Alter',row.age],['Typ',values.gender],['Bekannte Sprachen',(row.languages||[]).join(', ')||null],['HD',row.hd==null?null:row.hd?'Ja':'Nein']]));
@@ -226,6 +378,6 @@
     async profileImport(document,refresh){const preview=await this.api('archive',{action:'preview',document}),{dialog,body}=this.dialog('Profilimport prüfen');body.append(text('p',preview.count+' Profile · '+preview.new+' neu. Bestehende neuere Stände bleiben erhalten. Vorher wird das aktuelle Archiv gesichert.'),button('Geprüfte Profile übernehmen',this.command(async()=>{const result=await this.api('archive',{action:'commit',preview:preview.preview});dialog.close();await refresh();this.notify('Profilarchiv ergänzt. Sicherung: '+result.backup);})));}
   }
   let instance;
-  root.LiveCamModels={Models,async mount(panel,ctx){instance||=new Models();return instance.mount(panel,ctx);},leave(){instance?.leave();},get instance(){return instance;},async observe(ctx){instance||=new Models();await instance.initialize(ctx);await instance.presence();},presence(){return instance?.presence();}};
+  root.LiveCamModels={Models,async mount(panel,ctx){instance||=new Models();return instance.mount(panel,ctx);},async mountProfile(panel,ctx,id){instance||=new Models();return instance.mountProfile(panel,ctx,id);},leaveProfile(){instance?.leaveProfile();},leave(){instance?.leave();},get instance(){return instance;},async observe(ctx){instance||=new Models();await instance.initialize(ctx);await instance.presence();},presence(){return instance?.presence();}};
   if(typeof module==='object'&&module.exports)module.exports={Models};
 })(globalThis);

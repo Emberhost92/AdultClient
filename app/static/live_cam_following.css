@@ -6,3 +6,12 @@
 #cam-panel-following .lf-account p{font-size:.88em;line-height:1.5;color:var(--lm-muted)}
 #cam-panel-following .lf-account select{max-width:100%;display:block}
 #cam-panel-following .lf-account button{margin:6px 6px 0 0;max-width:100%;white-space:normal}
+.lf-view-switch { display:flex; flex-wrap:wrap; gap:4px; }
+.lf-list .lm-card { display:grid; grid-template-columns:minmax(62px,105px) minmax(0,1fr); align-items:center; }
+.lf-list .lm-card > .cam-open { min-height:0; align-self:stretch; }
+.lf-list .lm-card > .cam-open[hidden] + .lm-card-body { grid-column:1 / -1; }
+.lf-list .lm-card-body { display:flex; align-items:center; flex-wrap:wrap; gap:5px 12px; padding:6px 9px; }
+.lf-list .lm-card-head { flex-basis:100%; }
+.lf-list .lm-card-body > .lm-name { width:auto; overflow-wrap:anywhere; }
+.lf-list .lm-card-body > .lm-fact:not([data-field="liveStatus"]):not([data-field="viewers"]) { display:none; }
+.lf-list .lm-card-body > .lm-tags { display:none; }

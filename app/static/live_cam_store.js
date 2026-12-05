@@ -104,8 +104,20 @@
     async mediaFor(identity){
       return new Promise((resolve,reject)=>{const tx=this.db.transaction('media'),r=tx.objectStore('media').index('model').getAll(identity);r.onsuccess=()=>resolve(r.result.sort((a,b)=>b.created-a.created));r.onerror=()=>reject(r.error);});
     }
-    async putMedia(entry,parts){
-      return new Promise((resolve,reject)=>{const tx=this.db.transaction(['media','parts','state'],'readwrite');let error;const state=tx.objectStore('state').get('current');state.onsuccess=()=>{if(state.result?.private){error=Error('Im Privatmodus werden keine Medien gespeichert.');tx.abort();return;}for(const part of parts)tx.objectStore('parts').put(part);tx.objectStore('media').put(entry);};tx.oncomplete=()=>{this.mediaChanged();resolve(entry);};tx.onerror=()=>reject(error||tx.error);tx.onabort=()=>reject(error||tx.error||Error('Das Medium wurde nicht gespeichert.'));});
+    async putMedia(entry,parts,keepExisting=false){
+      return new Promise((resolve,reject)=>{
+        const tx=this.db.transaction(['media','parts','state'],'readwrite'),media=tx.objectStore('media');
+        let error,saved=false;
+        const write=()=>{for(const part of parts)tx.objectStore('parts').put(part);media.put(entry);saved=true;};
+        const state=tx.objectStore('state').get('current');
+        state.onsuccess=()=>{
+          if(state.result?.private){error=Error('Im Privatmodus werden keine Medien gespeichert.');tx.abort();return;}
+          if(!keepExisting){write();return;}
+          const existing=media.get(entry.id);existing.onsuccess=()=>{if(!existing.result)write();};
+        };
+        tx.oncomplete=()=>{if(saved)this.mediaChanged();resolve(saved?entry:false);};
+        tx.onerror=()=>reject(error||tx.error);tx.onabort=()=>reject(error||tx.error||Error('Das Medium wurde nicht gespeichert.'));
+      });
     }
     async parts(capture){
       return new Promise((resolve,reject)=>{const tx=this.db.transaction('parts'),r=tx.objectStore('parts').index('capture').getAll(capture);r.onsuccess=()=>resolve(r.result.sort((a,b)=>a.part-b.part));r.onerror=()=>reject(r.error);});
@@ -115,7 +127,7 @@
       return new Promise((resolve,reject)=>{const tx=this.db.transaction(['media','parts'],'readwrite');tx.objectStore('media').delete(capture);for(const part of parts)tx.objectStore('parts').delete(part.id);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);});
     }
     mediaLease(id){return new Promise((resolve,reject)=>{const tx=this.db.transaction('media','readwrite'),store=tx.objectStore('media'),read=store.get(id);read.onsuccess=()=>{if(read.result?.complete===false)store.put({...read.result,recordingUntil:Date.now()+30000});};tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});}
-    setMediaReference(id,kind,automatic=false){return new Promise((resolve,reject)=>{const tx=this.db.transaction(['state','media'],'readwrite'),state=tx.objectStore('state'),read=state.get('current');let next,error;read.onsuccess=()=>{next=read.result;const media=tx.objectStore('media').get(id);media.onsuccess=()=>{try{const entry=media.result;if(!next||next.private)throw Error('Im Privatmodus werden keine Bildzuordnungen gespeichert.');if(!entry||entry.trashedAt||entry.type!=='image')throw Error('Das Bild ist nicht mehr in der Galerie verfügbar.');if(kind==='cover'){if(automatic&&next.models[entry.model]?.cover&&next.models[entry.model]?.coverKind!=='public')return;next.models[entry.model]={...next.models[entry.model],cover:id,coverKind:automatic?'public':'custom'};}else if(['background','global-background'].includes(kind)){next.single=root.LiveCamSingleDomain.normalizeState(next.single);const spec={media:id,opacity:.35,blur:4,brightness:70,x:50,y:50,size:'cover'};next.single.settings.background='ambient';if(kind==='global-background')next.single.globalBackground=spec;else next.single.models[entry.model]={...next.single.models[entry.model],background:spec};}else throw Error('Unbekannte Bildzuordnung.');D.validate(next);next.revision++;state.put(next,'current');}catch(e){error=e;tx.abort();}};};tx.oncomplete=()=>{this.value=next;for(const callback of this.listeners){try{callback(next);}catch(e){this.notifyError?.(e);}}this.channel?.postMessage({revision:next.revision});resolve(next);};tx.onerror=()=>reject(error||tx.error);tx.onabort=()=>reject(error||tx.error);});}
+    setMediaReference(id,kind,automatic=false,preserve=false){return new Promise((resolve,reject)=>{const tx=this.db.transaction(['state','media'],'readwrite'),state=tx.objectStore('state'),read=state.get('current');let next,error;read.onsuccess=()=>{next=read.result;const media=tx.objectStore('media').get(id);media.onsuccess=()=>{try{const entry=media.result;if(!next||next.private)throw Error('Im Privatmodus werden keine Bildzuordnungen gespeichert.');if(!entry||entry.trashedAt||entry.type!=='image')throw Error('Das Bild ist nicht mehr in der Galerie verfügbar.');if(kind==='cover'){if((automatic||preserve)&&next.models[entry.model]?.cover&&next.models[entry.model]?.coverKind!=='public')return;next.models[entry.model]={...next.models[entry.model],cover:id,coverKind:automatic?'public':'custom'};}else if(['background','global-background'].includes(kind)){next.single=root.LiveCamSingleDomain.normalizeState(next.single);const spec={media:id,opacity:.35,blur:4,brightness:70,x:50,y:50,size:'cover'};next.single.settings.background='ambient';if(kind==='global-background')next.single.globalBackground=spec;else next.single.models[entry.model]={...next.single.models[entry.model],background:spec};}else throw Error('Unbekannte Bildzuordnung.');D.validate(next);next.revision++;state.put(next,'current');}catch(e){error=e;tx.abort();}};};tx.oncomplete=()=>{this.value=next;for(const callback of this.listeners){try{callback(next);}catch(e){this.notifyError?.(e);}}this.channel?.postMessage({revision:next.revision});resolve(next);};tx.onerror=()=>reject(error||tx.error);tx.onabort=()=>reject(error||tx.error);});}
     mediaAction(ids,action){
       if(Array.isArray(ids)&&ids.length>500)return Promise.reject(Error('Bitte h\u00f6chstens 500 Medien gleichzeitig bearbeiten.'));
       if(!['trash','restore','purge'].includes(action)||!Array.isArray(ids)||!ids.length||ids.length>500)return Promise.reject(Error('Ungültige Medienauswahl.'));

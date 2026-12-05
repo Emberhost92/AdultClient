@@ -507,21 +507,29 @@ body.no-act-save [data-action="save"], body.no-act-group [data-action="group"], 
     <div id="view-live" class="hidden">
       <div class="ac-live-navigation">
       <div class="row" id="cam-views">
-        <button type="button" data-cam-view="rooms" class="primary">Räume</button>
+        <button type="button" data-cam-view="overview" class="primary">Übersicht</button>
+        <button type="button" data-cam-view="rooms">Räume</button>
         <button type="button" data-cam-view="models">Models</button>
-        <button type="button" data-cam-view="favs">Favoriten &amp; Merkliste</button>
         <button type="button" data-cam-view="following">Offiziell gefolgt</button>
-        <button type="button" data-cam-view="groups">Gruppen</button>
         <button type="button" data-cam-view="multi">Multicam</button>
-        <button type="button" data-cam-view="gallery">Galerie</button>
-        <button type="button" data-cam-view="account">Mein Nutzer</button>
-        <button type="button" data-cam-view="statistics">Statistiken</button>
-        <button type="button" data-cam-view="notifications">Benachrichtigungen</button>
+        <details id="cam-more-views">
+          <summary>Mehr</summary>
+          <div class="cam-more-views-list">
+            <button type="button" data-cam-view="favs">Favoriten &amp; Merkliste</button>
+            <button type="button" data-cam-view="groups">Gruppen</button>
+            <button type="button" data-cam-view="gallery">Galerie</button>
+            <button type="button" data-cam-view="account">Mein Nutzer</button>
+            <button type="button" data-cam-view="statistics">Statistiken</button>
+            <button type="button" data-cam-view="notifications">Benachrichtigungen</button>
+          </div>
+        </details>
       </div>
       <button type="button" id="ac-live-nav-toggle" aria-controls="cam-views" aria-expanded="true">▴ Live-Menüs</button>
       </div>
       <section id="chaturbate-setup-notice" hidden role="status" aria-live="polite" data-i18n-content=""></section>
-      <div id="cam-panel-rooms">
+      <div id="cam-panel-overview"></div>
+      <div id="cam-panel-profile" class="hidden"></div>
+      <div id="cam-panel-rooms" class="hidden">
         <div id="cam-discover-root" hidden></div>
         <div id="cam-room-legacy">
         <div class="cam-provider-nav" role="group" aria-label="Cam-Anbieter">
@@ -1034,9 +1042,14 @@ body.no-act-save [data-action="save"], body.no-act-group [data-action="group"], 
 <script src="/static/live_cam_media.js"></script>
 <script src="/static/live_cam_single.js"></script>
 <script src="/static/live_cam_analytics.js"></script>
+<script src="/static/live_cam_trends.js"></script>
+<script src="/static/live_cam_transfer.js"></script>
+<script src="/static/live_cam_audible.js"></script>
 <script src="/static/live_cam_user.js"></script>
 <script src="/static/live_cam_models_domain.js"></script>
+<script src="/static/live_cam_profile_videos.js"></script>
 <script src="/static/live_cam_models.js"></script>
+<script src="/static/live_cam_overview.js"></script>
 <script src="/static/live_cam_groups_domain.js"></script>
 <script src="/static/live_cam_groups.js"></script>
 <script src="/static/live_cam_remembered.js"></script>
@@ -1174,6 +1187,8 @@ function show(name, menu) {
   if (name !== "live" && window.LiveCamModels) window.LiveCamModels.leave();
   if (name !== "live") window.LiveCamGroups?.leave();
   if (name !== "live") window.LiveCamRemembered?.leave();
+  if (name !== "live") window.LiveCamOverview?.leave();
+  if (name !== "live") window.LiveCamModels?.leaveProfile();
   if (name !== "live") window.LiveCamFollowing?.leave();
   if (name !== "live") window.LiveCamDiscover?.leave();
   if (name !== "live") window.LiveCamStatistics?.leave();
@@ -1278,6 +1293,10 @@ async function boot() {
     window.addEventListener("storage", event => {
       if (["ah-cam-multi", "ah-cam-multi-count", "ah-cam-multi-quality", "ah-cam-multi-fit"].includes(event.key)) syncCamMulti();
     });
+    show("live", "live");
+  } else if (opened.get("page") === "cam-profile") {
+    camProfileIdentity = window.LiveCamDomain.key({site: opened.get("site"), name: opened.get("name")});
+    camView = camProfileIdentity ? "profile" : "models";
     show("live", "live");
   } else if (opened.get("page") === "cam") {
     document.body.classList.add("solo");
@@ -6313,7 +6332,8 @@ let camPage = 0;
 let camFavOnly = false;
 let camHdOnly = false;
 let camTag = "";
-let camView = "rooms";
+let camView = "overview";
+let camProfileIdentity = "";
 let camLast = null;
 let camLastQuery = "";
 let camFavList = [];
@@ -8065,6 +8085,8 @@ function camAnalyticsSites() {
   return CAM_SITES.some(row=>row[0]===selected)?[selected]:CAM_SITES.map(row=>row[0]);
 }
 function camSingleOrigin() {
+  if(camView === "profile" && camProfileIdentity) return window.LiveCamSingleDomain.publicContext({view:"profile",rooms:[window.LiveCamDomain.room(camProfileIdentity)],scroll:window.scrollY});
+  if(camView === "overview" && window.LiveCamOverview?.active) return window.LiveCamSingleDomain.publicContext({view:"overview",rooms:window.LiveCamOverview.rooms(),scroll:window.scrollY});
   if(camView === "notifications" && window.LiveCamNotifications?.instance?.data) return window.LiveCamSingleDomain.publicContext({view:"notifications",rooms:[...new Set(window.LiveCamNotifications.instance.data.history.map(m=>m.identity).filter(Boolean))].map(id=>window.LiveCamDomain.room(id)),scroll:window.scrollY});
   if(camView === "gallery" && window.LiveCamMedia?.instance?.gallery) return window.LiveCamSingleDomain.publicContext({view:"gallery",rooms:[...new Set(window.LiveCamMedia.instance.gallery.entries.map(e=>e.model))].map(id=>window.LiveCamDomain.room(id)),scroll:window.scrollY});
   if(camView === "statistics" && window.LiveCamStatistics?.instance) return {...window.LiveCamStatistics.instance.models.origin(),view:"statistics"};
@@ -8167,9 +8189,20 @@ function camGroupsBridge() {
   };
 }
 const camPlaybackSamples=new WeakMap();
+function camProfileURL(room) {
+  return "/?" + new URLSearchParams({page:"cam-profile",site:room.site,name:room.name});
+}
 function camModelsBridge() {
   const base=camSingleBridge();
   return {...base,openSingle:openCam,discardCard:camDiscardCard,stopPreviews:stopCamPreview,refreshPreviews:camPreviewArm,
+    profileURL:camProfileURL,goModels:()=>camSetView("models"),
+    profileVideoURL(source){return mediaOrigin(0)+"/api/stream?"+new URLSearchParams({url:source.url,profile_media:source.provider});},
+    async changeOfficialFollow(name, following){
+      const response=await fetch("/api/cam-user",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({op:"change-follow",name,following}),signal:AbortSignal.timeout(42000)});
+      const result=await response.json();
+      if(!response.ok||!result.ok)throw Error(result.error||"Chaturbate hat die Änderung nicht bestätigt.");
+      return result;
+    },
     playingRooms(){const studio=window.LiveCamStudio?.instance,single=window.LiveCamSingle?.instance;const candidates=[...(studio?.players?.values()||[]),...camMultiPlayers,...camPreviewPlayers.map(p=>({...p,room:p.card?._camRoom}))];if(studio?.previewPlayer)candidates.push(studio.previewPlayer);if(camHoverPlayer)candidates.push({...camHoverPlayer,room:camHoverPlayer.card?._camRoom});if(single?.active&&single.player)candidates.push({...single.player,video:single.video,identity:single.identity,frames:single.frames});return window.LiveCamModelsDomain.playingRooms(candidates,camPlaybackSamples);},
     bindPreview(card,room){card._camRoom=room;card.addEventListener("mouseenter",()=>camHoverEnter(card,card._camRoom));card.addEventListener("mouseleave",()=>camHoverLeave(card));},
     previewMode(){const s=camPreviewState();return s.on&&s.rate==="live"?"live":s.on&&s.rate!=="off"?"frames":s.hover?"hover":"off";},
@@ -8389,13 +8422,19 @@ async function camEnterView() {
   window.LiveCamNotifications?.start(camNotificationsBridge()).then(()=>window.LiveCamNotifications.presence()).catch(()=>{});
   if (camLibraryAbort) camLibraryAbort.abort();
   camLibrarySeq += 1;
-  document.querySelectorAll("[data-cam-view]").forEach(button => button.classList.toggle("primary", button.dataset.camView === camView));
+  document.querySelectorAll("[data-cam-view]").forEach(button => {
+    const active = button.dataset.camView === camView;
+    button.classList.toggle("primary", active);
+    if (active) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  });
+  $("cam-more-views").classList.toggle("current", Boolean($("cam-more-views").querySelector('[aria-current="page"]')));
   document.querySelectorAll("[data-cam]").forEach(button => {
     const selected = button.dataset.cam === camSite;
     button.classList.toggle("primary", selected);
     button.setAttribute("aria-pressed", String(selected));
   });
-  for (const name of ["rooms", "models", "favs", "following", "groups", "multi", "account", "statistics", "gallery", "notifications"]) {
+  for (const name of ["overview", "profile", "rooms", "models", "favs", "following", "groups", "multi", "account", "statistics", "gallery", "notifications"]) {
     const panel = $("cam-panel-" + name);
     if (panel) panel.classList.toggle("hidden", name !== camView);
   }
@@ -8403,6 +8442,14 @@ async function camEnterView() {
   if (!["rooms","models","groups","favs","following","statistics"].includes(camView)) stopCamPreview();
   if (camView === "rooms") { if(window.LiveCamDiscover){stopCamPoll();camSyncMeta().catch(()=>{});await window.LiveCamDiscover.mount($("cam-discover-root"),camDiscoverBridge());return;} await camSyncMeta(); loadCamRooms(true); return; }
   stopCamPoll();
+  if (camView === "overview") {
+    await window.LiveCamOverview.mount($("cam-panel-overview"), camModelsBridge(), camSetView);
+    return;
+  }
+  if (camView === "profile") {
+    await window.LiveCamModels.mountProfile($("cam-panel-profile"),camModelsBridge(),camProfileIdentity);
+    return;
+  }
   if (camView === "models") {
     if (window.LiveCamModels) { await window.LiveCamModels.mount($("cam-panel-models"),camModelsBridge()); return; }
     loadCamLibrary("models");
@@ -8418,7 +8465,7 @@ async function camEnterView() {
     if (window.LiveCamUser) {
       const panel=$("cam-panel-account");
       const bridge=camSingleBridge();
-      await window.LiveCamUser.mount(panel,{...bridge,card:camCard,openSingle:openCam,async post(path,value){if(path!=="/api/cam-user")return bridge.post(path,value);const response=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(value),signal:AbortSignal.timeout(90000)});const result=await response.json();if(!result.ok)throw Error(result.error||"Der Kontovorgang konnte nicht abgeschlossen werden.");return result;}});
+      await window.LiveCamUser.mount(panel,{...bridge,card:camCard,openSingle:openCam,profileURL:camProfileURL,modelsPost:camModelsBridge().modelsPost,async post(path,value){if(path!=="/api/cam-user")return bridge.post(path,value);const response=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(value),signal:AbortSignal.timeout(90000)});const result=await response.json();if(!result.ok)throw Error(result.error||"Der Kontovorgang konnte nicht abgeschlossen werden.");return result;}});
       return;
     }
     let data = null;
@@ -8428,6 +8475,11 @@ async function camEnterView() {
   }
 }
 function camSetView(name) {
+  if(camView === "overview" && name !== "overview") window.LiveCamOverview?.leave();
+  if(camView === "profile" && name !== "profile") {
+    window.LiveCamModels?.leaveProfile();
+    if(new URLSearchParams(location.search).get("page")==="cam-profile") history.replaceState(null,"","/");
+  }
   if(camView === "notifications" && name !== "notifications") window.LiveCamNotifications?.leave();
   if(camView === "gallery" && name !== "gallery") window.LiveCamMedia?.leave();
   if(name !== camView) window.LiveCamStatisticsRecorder?.event("view-change",camAnalyticsSites(),name).catch(()=>{});
@@ -8471,8 +8523,18 @@ function bindCam() {
   const refresh = $("cam-refresh");
   if (refresh) refresh.onclick = () => loadCamRooms(true);
   document.querySelectorAll("[data-cam-view]").forEach(button => {
-    button.onclick = () => camSetView(button.dataset.camView);
+    button.onclick = () => {
+      const menu = $("cam-more-views");
+      if (menu.open && menu.contains(button)) menu.querySelector("summary").focus();
+      menu.open = false;
+      camSetView(button.dataset.camView);
+    };
   });
+  $("cam-more-views").onkeydown = event => {
+    if (event.key !== "Escape" || !event.currentTarget.open) return;
+    event.currentTarget.open = false;
+    event.currentTarget.querySelector("summary").focus();
+  };
   const modelQ = $("cam-model-q");
   if (modelQ) modelQ.oninput = () => { if (camView === "models") loadCamLibrary("models"); };
   const modelSite = $("cam-model-site");

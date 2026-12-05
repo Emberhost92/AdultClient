@@ -600,9 +600,10 @@
       return player;
     }
     freeTransportSlot(){const used=new Set([...this.players.values()].map(p=>p.room.slot));let slot=0;while(used.has(slot))slot++;return slot;}
-    removePlayer(identity){const p=this.players.get(identity);if(!p)return;this.capture.sourceLost(identity);clearTimeout(p.retryTimer);p.cleanup.forEach(fn=>fn());if(p.frameCallback!=null)p.video.cancelVideoFrameCallback?.(p.frameCallback);this.stopMeter(p);p.audioSource?.disconnect();this.ctx.destroyPlayer(p);p.cell.remove();this.players.delete(identity);}
+    removePlayer(identity){const p=this.players.get(identity);if(!p)return;if(p.watched)this.saveUsage();root.LiveCamAudible.clear(p.video);this.capture.sourceLost(identity);clearTimeout(p.retryTimer);p.cleanup.forEach(fn=>fn());if(p.frameCallback!=null)p.video.cancelVideoFrameCallback?.(p.frameCallback);this.stopMeter(p);p.audioSource?.disconnect();this.ctx.destroyPlayer(p);p.cell.remove();this.players.delete(identity);}
     playerFailed(player,message){
       if(player.closed)return;
+      root.LiveCamAudible.clear(player.video);
       if(player.hls){player.hls.destroy();player.hls=null;}player.video.pause();player.video.removeAttribute('src');player.video.load();player.phase='failed';player.title.textContent=message;player.retry.hidden=false;this.capture.sourceLost(player.identity);
       this.checkedRoom(player.identity,null,message);player.cell.dataset.state=this.liveChecks.get(player.identity).state;this.renderSidebar();
       const state=D.stateOf(this.model(player.identity));
@@ -679,13 +680,16 @@
       const now=performance.now();
       const watchDelta=Math.max(0,Math.min(2000,now-(this.usageTickAt??now-1000)));this.usageTickAt=now;
       if(now-(this.sidebarStatusAt||0)>30000){this.sidebarStatusAt=now;this.renderSidebar();}
+      const allowed=!this.data.private&&!root.LiveCamAnalytics.paused(root.LiveCamAnalytics.recorder.data);
       for(const p of this.players.values()){
+        const audible=root.LiveCamAudible.sample(p.video,document.hidden,allowed&&p.phase==='playing'&&!p.paused&&!p.userPaused,watchDelta);
         if(!document.hidden&&!p.paused&&!p.userPaused&&p.phase==='buffering'&&now-Math.max(p.waitAt||p.started,p.visibleSince??-Infinity)>45000){this.playerFailed(p,'Der Stream liefert seit 45 Sekunden kein Bild.');continue;}
         if(!p.video.paused&&p.phase==='playing'){
           if(now-(p.healthyAt||now)>30000)p.failures=0;
           if(p.video.getVideoPlaybackQuality){const q=p.video.getVideoPlaybackQuality();p.decoded=Number.isFinite(q.totalVideoFrames)?q.totalVideoFrames:null;p.dropped=q.droppedVideoFrames;}
           const actualFrames=p.video.requestVideoFrameCallback?p.frames>0&&now-p.frameAt<3000:Number.isFinite(p.decoded)&&p.decoded>(p.lastWatchFrames??p.decoded);
-          if(p.video.readyState>=2&&!p.video.seeking&&actualFrames)p.watched=(p.watched||0)+watchDelta;
+          const amount=allowed?(document.hidden?audible:p.video.readyState>=2&&!p.video.seeking&&actualFrames?watchDelta:0):0;
+          if(amount){const end=Date.now();(p.watchSamples||=[]).push([document.hidden?'audible':'watch',end-amount,end]);p.watched=(p.watched||0)+amount;}
           p.lastWatchFrames=p.decoded;
           if(!document.hidden&&now-(p.visibleSince||0)>10000&&p.video.readyState>=2&&!p.video.seeking&&p.video.currentTime>p.lastTime+.05&&now-p.frameAt>8000&&p.frames>0&&now-(p.lastRecovery||0)>15000){p.lastRecovery=now;this.playerFailed(p,'Bildstillstand erkannt. Verbindung wird erneuert.');}
           p.lastTime=p.video.currentTime;
@@ -698,8 +702,13 @@
       this.rotationTick();this.replacementTick();this.capture.tick();this.updateHealth?.();this.updatePlayerCount();
     }
     saveUsage(){
-      const values=[...this.players.values()].filter(p=>p.watched).map(p=>({id:p.identity,ms:p.watched,session:!p.sessionSaved}));if(!values.length||this.data.private)return;if(root.LiveCamAnalytics?.paused(root.LiveCamAnalytics.recorder?.data)){for(const p of this.players.values())p.watched=0;return;}
-      for(const value of values){root.LiveCamAnalytics?.recorder?.watch(value.id,value.ms).catch(()=>{});if(value.session)root.LiveCamAnalytics?.recorder?.event('visit',value.id).catch(()=>{});}for(const p of this.players.values()){p.watched=0;p.sessionSaved=true;}
+      const allowed=!this.data.private&&!root.LiveCamAnalytics.paused(root.LiveCamAnalytics.recorder.data),values=[];
+      for(const p of this.players.values()){
+        if(p.watched&&allowed){values.push({id:p.identity,ms:p.watched,samples:p.watchSamples||[],session:!p.sessionSaved});p.sessionSaved=true;}
+        p.watched=0;p.watchSamples=[];
+      }
+      if(!values.length)return;
+      for(const value of values){root.LiveCamAnalytics.recorder.playback(value.id,value.samples).catch(()=>{});if(value.session)root.LiveCamAnalytics.recorder.event('visit',value.id).catch(()=>{});}
       this.change(data=>{for(const value of values){const m=data.models[value.id]||{};m.watchMs=(m.watchMs||0)+value.ms;m.lastVisit=Date.now();m.firstVisit=m.firstVisit||Date.now();m.sessions=(m.sessions||0)+(value.session?1:0);data.models[value.id]=m;}}).catch(()=>{});
     }
     recordStates(){

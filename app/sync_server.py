@@ -55,8 +55,7 @@ class Integration:
                 current.clear()
                 current.update(json.loads((self.sync.profile / name).read_bytes()))
         elif name == 'cam_user_snapshots.json':
-            hub = self.b['_cam_user_hub']()
-            hub.data = json.loads((self.sync.profile / name).read_bytes())
+            self.b['_cam_user_hub']().reload()
         elif name == 'cam_sessions.json':
             from live_cam_performance import resolver_cache
             for site in ('stripchat', 'chaturbate', 'bongacams', 'camsoda', 'cam4', 'xlovecam'):

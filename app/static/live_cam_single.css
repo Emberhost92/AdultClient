@@ -128,3 +128,6 @@ body.live-single-open #top-search { display:none; }
 .sc-screen:fullscreen{--sc-display-w:100vw!important;--sc-display-h:100vh!important}
 
 .sc-size-controls{padding:10px 12px;margin-bottom:10px;border:1px solid var(--line);border-radius:10px;background:var(--panel);gap:12px}.sc-size-controls .sc-field{flex:1 1 220px;min-width:160px}.sc-size-controls input[type=range]{width:100%;cursor:pointer}.sc-size-controls output{font-variant-numeric:tabular-nums}
+.sc-rewind { display:flex; flex:1 1 270px; align-items:center; gap:6px; min-width:0; }
+.sc-rewind input { flex:1; min-width:60px; }
+.sc-rewind output { min-width:64px; }

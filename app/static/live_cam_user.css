@@ -7,3 +7,7 @@ body.lc-user-open #top-search{display:none}
 .cu-toolbar>label{min-width:0;max-width:100%;flex-wrap:wrap}
 .cu-toolbar input,.cu-toolbar select{min-width:0;max-width:100%}
 @media(max-width:650px){.cu-toolbar>label:not(.cu-check){flex-basis:100%}.cu-metrics strong{font-size:21px;overflow-wrap:anywhere}.cu-user button{white-space:normal;max-width:100%}}
+.cu-calendar-panel { margin:12px 0; }
+.cu-calendar { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; max-width:440px; margin:7px 0; text-align:center; }
+.cu-calendar > button { padding:3px; min-width:0; }
+.cu-calendar > button:enabled { border-color:var(--accent); }

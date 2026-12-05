@@ -182,6 +182,13 @@ class LibrarySync:
                             row['gender'] = (row['gender'] + 1) % len(genders)
                             if row['gender'] == 0:
                                 row['round'] += 1
+                priorities = tuple(key for key, expiry in self.priority.items() if expiry > self.clock())
+            archive = self.b.get('_cam_track_public_page')
+            if archive and site=='chaturbate' and not head and result.get('ok') and result.get('page_count') is not None:
+                try:
+                    archive(offset, result['items'], result['page_count'], priorities)
+                except Exception as error:
+                    self.b['debug_log']('server','cam','katalogstatistik',{'type':type(error).__name__})
         except Exception as error:
             with self.lock:
                 self.sites[site].update(next=self.clock() + 120, error=str(error)[:240])

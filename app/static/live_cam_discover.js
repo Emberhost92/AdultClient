@@ -22,7 +22,7 @@ class Discover extends root.LiveCamRemembered.Remembered{
  build(){this.releasePreviewMenu();this.panel.replaceChildren();this.panel.classList.add('lm-models','ld-discover');this.notice=txt('p','',{class:'lm-notice',hidden:true,role:'status'});this.providers=el('div',{class:'lm-providers','aria-label':'Hosterauswahl'});this.metrics=el('div',{class:'lm-summary',hidden:!this.showSummary});this.coverage=txt('p','',{class:'lm-coverage'});this.selectionNode=el('div',{class:'lm-selection'});this.loadingNote=txt('p','',{class:'lm-coverage',role:'status'});this.grid=el('div',{class:'lm-grid ld-grid',id:'cam-discover-grid',role:'list','aria-label':'Öffentliche Räume entdecken'});this.pager=el('div',{class:'lm-pager'});this.previewHost=el('section',{'aria-label':'Live-Vorschau einstellen'});this.activeChips=el('div',{class:'lm-chips','aria-label':'Aktive Raumfilter'});this.suggestions=el('datalist',{id:'ld-suggestions'});
  this.search=el('input',{type:'search','aria-label':'Öffentlichen Katalog durchsuchen',placeholder:'Name, Thema, Tags oder lokale Notizen',value:this.filters.query,oninput:e=>{this.filters.query=e.target.value;clearTimeout(this.searchTimer);this.searchTimer=setTimeout(()=>{this.activeProfile='';this.refresh();},300);}});this.search.setAttribute('list','ld-suggestions');this.modeSelect=select('Entdecken-Auswahl',this.extra.mode,R.MODES,v=>{this.extra.mode=v;this.page=0;this.refresh();});this.statusSelect=select('Raumstatus',this.filters.statuses.length===1?this.filters.statuses[0]:'all',[['all','Alle bekannten Zustände'],...Object.entries(M.STATUS),['custom','Mehrere Zustände …']],v=>{if(v==='custom')return this.filterDialog();this.filters.statuses=v==='all'?[]:[v];this.refresh();});this.filterButton=btn('Alle Filter',()=>this.filterDialog());
  this.panel.append(el('div',{class:'lm-heading'},txt('h3','Räume / Entdecken'),btn('Katalog aktualisieren',this.command(()=>this.updateStatus())),btn('Datenabdeckung & Zugang',this.command(()=>this.coverageDialog())),btn('Ansicht',()=>this.appearanceDialog()),btn('Suchverlauf & Optionen',()=>this.historyDialog())),txt('p','Durchsuche den lokal erfassten öffentlichen Katalog über alle gelesenen Seiten und ausgewählten Hoster. Dies ist kein vollständiger globaler Hosterbestand. Fehlende Angaben und ältere Live-Beobachtungen bleiben unbekannt.',{class:'lm-intro'}),this.providers,this.coverage,this.metrics,this.suggestions,
- el('div',{class:'lm-toolbar'},this.search,this.modeSelect,this.statusSelect,select('Räume pro Seite',this.size,R.SIZES.map(n=>[n,n]),v=>{this.size=Number(v);this.refresh();}),this.filterButton,btn('Sprachen & Ausschlüsse',()=>this.extraDialog()),btn('Sortierung · bis 3 Kriterien',()=>this.sortDialog()),btn(this.seed?'Mischung aktiv':'Stabil mischen',()=>{this.seed=crypto.randomUUID();this.refresh();}),btn('Sortierung wiederherstellen',()=>{this.seed='';this.refresh();}),btn('Live-Vorschau einstellen',()=>this.previewDialog())),this.activeChips,
+ el('div',{class:'lm-toolbar'},this.search,this.modeSelect,this.statusSelect,select('Räume pro Seite',this.size,R.SIZES.map(n=>[n,n]),v=>{this.size=Number(v);this.refresh();}),this.filterButton,btn('Tag-Explorer',()=>this.tagExplorer()),btn('Sprachen & Ausschlüsse',()=>this.extraDialog()),btn('Sortierung · bis 3 Kriterien',()=>this.sortDialog()),btn(this.seed?'Mischung aktiv':'Stabil mischen',()=>{this.seed=crypto.randomUUID();this.refresh();}),btn('Sortierung wiederherstellen',()=>{this.seed='';this.refresh();}),btn('Live-Vorschau einstellen',()=>this.previewDialog())),this.activeChips,
  this.previewHost,this.notice,this.selectionNode,this.loadingNote,this.grid,this.pager);this.providerBar();this.applyAppearance();this.attachPreviewMenu();}
  resetDefinition(){Object.assign(this,R.definition());this.page=0;this.activeProfile='';}
  syncInputs(){this.search.value=this.filters.query;this.modeSelect.querySelector('select').value=this.extra.mode;this.statusSelect.querySelector('select').value=this.filters.statuses.length===1?this.filters.statuses[0]:this.filters.statuses.length?'custom':'all';this.providerBar();}
@@ -59,6 +59,30 @@ class Discover extends root.LiveCamRemembered.Remembered{
  el('label',{},txt('span','Suchprofile importieren'),input));
  }
 
+ tagExplorer(){
+   const {dialog,body}=this.dialog('Tag-Explorer');
+   const selected=new Set(this.filters.publicTags);
+   const search=el('input',{type:'search',maxLength:80,'aria-label':'Tags suchen',placeholder:'Tags suchen'});
+   const choices=el('div',{class:'lm-tags','aria-label':'Gewählte Tags'});
+   const tags=el('div',{class:'lm-tags','aria-label':'Passende Tags'});
+   const count=txt('p','',{role:'status'});
+   let revision=0,timer;
+   const refresh=this.command(async()=>{
+     const current=++revision;
+     choices.replaceChildren(...[...selected].map(tag=>btn('#'+tag+' ×',()=>{selected.delete(tag);refresh();})));
+     const result=await this.api('tag-explorer',{filters:{sites:this.filters.sites,publicTags:[...selected]},search:search.value});
+     if(!dialog.isConnected||current!==revision)return;
+     count.textContent=result.total+' öffentlich live bestätigte Räume';
+     tags.replaceChildren(...result.tags.map(([tag,hits])=>btn('#'+tag+' · '+hits,()=>{selected.add(tag);refresh();},{disabled:selected.size>=100})));
+   });
+   search.oninput=()=>{clearTimeout(timer);timer=setTimeout(refresh,230);};
+   dialog.addEventListener('close',()=>clearTimeout(timer),{once:true});
+   body.append(search,choices,count,tags,btn('Passende Räume zeigen',this.command(async()=>{
+     this.filters.publicTags=[...selected];this.filters.publicTagMode='all';this.filters.statuses=['live'];
+     dialog.close();await this.refresh();
+   })));
+   refresh();
+ }
  cardMenu(row){super.cardMenu(row);const dialog=[...this.dialogs].at(-1);if(row.tags?.length)dialog.querySelector('.lc-dialog-body').append(btn('Weniger Empfehlungen mit diesen Tags',()=>{this.extra.lessTags=[...new Set([...this.extra.lessTags,...row.tags])].slice(0,100);dialog.close();this.refresh();}));}
  async updateStatus(){if(this.updating)return;this.updating=true;this.publicFetchAt=Date.now();const sites=[...this.filters.sites];this.notify('Öffentliche Katalogausschnitte werden aktualisiert …');const errors=[];try{await this.refreshProviders(sites,errors);this.notify('Erfassten Katalog neu gelesen. Weitere Seiten ergänzt die gemeinsame Erfassung im Hintergrund.'+(errors.length?' Nicht erreichbar: '+errors.join(', ')+'. Der gespeicherte Stand bleibt verfügbar.':''));}finally{this.updating=false;}}
  legacySettingsChanged(value){if(value.size&&R.SIZES.includes(value.size))this.size=value.size;if(value.density)this.look.density=value.density;if(value.field){const map={picture:'image',subject:'subject',viewers:'viewers',tags:'publicTags',country:'country',place:'location',age:'age',gender:'gender',status:'liveStatus',local:'watchTime'},extras={languages:'languages',followers:'followers',seconds:'online',badges:'hd'},key=map[value.field],extra=extras[value.field];if(key)this.look.fields=value.on?[...new Set([...this.look.fields,key])]:this.look.fields.filter(v=>v!==key);if(extra)this.look.extraFields=value.on?[...new Set([...this.look.extraFields,extra])]:this.look.extraFields.filter(v=>v!==extra);}if(this.active){this.applyAppearance();this.refresh();}else if(this.store)this.prefs().catch(e=>this.error(e));}

@@ -21,9 +21,16 @@ class AccountHub:
         self.jobs = {}
         self.previews = {}
         self.generations = {}
-        self.data = backend['_cam_json_read'](self.path) or {'version': 1, 'accounts': {}, 'stats': {}}
-        self.data.setdefault('accounts', {})
-        self.data.setdefault('stats', {})
+        self.reload()
+
+    def reload(self):
+        with self.lock:
+            data = self.b['_cam_json_read'](self.path) or {}
+            data.setdefault('version', 1)
+            for key in ('accounts', 'stats'):
+                if not isinstance(data.get(key), dict):
+                    data[key] = {}
+            self.data = data
 
     def save(self):
         self.b['_cam_json_write'](self.path, self.data)
@@ -138,6 +145,47 @@ class AccountHub:
             self.previews = {k:v for k,v in self.previews.items() if time.time()-v['at']<600}
             return {'ok':True,'preview':token,'count':len(identities),'alreadySaved':existing,'newlySaved':len(identities)-existing,'complete':snapshot['complete'],'sample':identities[:12]}
 
+    def change_follow(self, body):
+        site = 'chaturbate'
+        name, wanted = body.get('name'), body.get('following')
+        if not isinstance(name, str) or not isinstance(wanted, bool) or not self.b['_cam_pair'](site, name):
+            raise ValueError('Model oder gewünschter Following-Status ist ungültig.')
+        with self.lock, self.b['_cam_session_lock']:
+            jar, user = self.b['_cam_jar'](site)
+            if not user:
+                raise ValueError('Bitte zuerst das Chaturbate-Konto verbinden.')
+            self.b['_cb_follow_change'](jar, user, name, wanted)
+            self.generations[site] = self.generations.get(site, 0) + 1
+            key = site + ':' + user
+            previous = self.data['accounts'].get(key)
+            stamp = int(time.time() * 1000)
+            snapshot = {**(previous or {}), 'site':site, 'user':user, 'id':uuid.uuid4().hex}
+            items = list(snapshot.get('items', []))
+            existing = next((row for row in items if row['name'].casefold() == name.casefold()), None)
+            if wanted and existing is None:
+                items.append({'site':site, 'name':name})
+            if not wanted and existing is not None:
+                items.remove(existing)
+            snapshot.update(items=items, changedAt=stamp)
+            if previous is None:
+                snapshot.update(at=stamp, complete=False, observedCount=len(items), history=[],
+                                warning='Einzelne Following-Änderung bestätigt. Für die ganze Liste Following aktualisieren.')
+            self.data['accounts'][key] = snapshot
+            try:
+                self.save()
+            except Exception:
+                if previous is None:
+                    del self.data['accounts'][key]
+                else:
+                    self.data['accounts'][key] = previous
+                raise ValueError('Chaturbate hat die Aktion bestätigt. Der lokale Stand konnte nicht gespeichert werden. Bitte Following aktualisieren.')
+            library = self.b['_cam_library_load']()
+            with self.b['_cam_lib_lock']:
+                library['account'][site] = [self.b['_cam_pair'](site, row['name']) for row in items]
+                library.setdefault('account_meta', {})[site] = {'user':user, 'at':snapshot['at']//1000, 'count':len(items), 'complete':snapshot['complete']}
+            self.b['_cam_library_save'](True)
+        return {'ok':True, 'following':wanted}
+
     def import_commit(self, body):
         with self.lock:
             preview = self.previews.pop(str(body.get('preview') or ''), None)
@@ -218,6 +266,7 @@ class AccountHub:
             if not isinstance(body,dict):raise ValueError('Unlesbare Anfrage.')
             op=body.get('op')
             if op=='refresh':return self.refresh(body)
+            if op=='change-follow':return self.change_follow(body)
             if op=='preview':return self.import_preview(body)
             if op=='commit':return self.import_commit(body)
             if op=='stats':return self.statistics(body)

@@ -30,6 +30,8 @@ SCENES = '''query StarScenes($input: SceneQueryInput!) { queryScenes(input:$inpu
  count scenes { id title details release_date duration deleted director code created updated
  studio { id name urls { url } parent { id name } } urls { url } images { url width height } performers { performer { id name } }
  tags { id name category { id name group } } } } }'''
+SCENE_CHANGES = '''query SceneChanges($input: SceneQueryInput!) { queryScenes(input:$input) {
+ count scenes { id updated performers { performer { id } } } } }'''
 PAGE_SIZE = 50
 STATUS = {'missing':'Kein passender Eintrag','ambiguous':'Zuordnung muss bestätigt werden',
           'blocked':'Schlüssel oder Zugriff von der Quelle abgelehnt','rate-limit':'Abruflimit – wird später fortgesetzt',
@@ -108,6 +110,8 @@ class StashBox:
               CREATE TABLE IF NOT EXISTS box_scenes(source TEXT,profile TEXT,id TEXT,payload TEXT,run TEXT,
                 PRIMARY KEY(source,profile,id));
               CREATE INDEX IF NOT EXISTS box_queue_due ON box_queue(state,due,priority);
+              CREATE TABLE IF NOT EXISTS box_scene_profiles(source TEXT,entity TEXT,profile TEXT,
+                PRIMARY KEY(source,entity,profile));
             ''')
             self.store.db.execute("UPDATE box_queue SET state='pending' WHERE state='running'")
 
@@ -211,8 +215,8 @@ class StashBox:
                 self.store.db.execute('''INSERT INTO box_queue(source,profile,name,priority) VALUES(?,?,?,10)
                   ON CONFLICT(source,profile) DO UPDATE SET name=excluded.name,
                   priority=10,due=CASE WHEN ? THEN 0 ELSE box_queue.due END,
-                  state=CASE WHEN box_queue.state='running' OR (box_queue.due>? AND ?=0) THEN box_queue.state ELSE 'pending' END''',
-                  (source,ident,name,int(force),time.time(),int(force)))
+                  state=CASE WHEN box_queue.state='running' OR ?=0 THEN box_queue.state ELSE 'pending' END''',
+                  (source,ident,name,int(force),int(force)))
         self.start();self.wake.set()
 
     def seed(self):
@@ -269,23 +273,33 @@ class StashBox:
             raise SourceError('ambiguous' if rows else 'missing')
         return matched[0]
 
-    def ingest(self, source, ident, name):
+    def ingest(self, source, ident, name, recent=False):
         key=source+':'+ident
         with self.runtime.key_lock('box:'+key):
             state=self.state(source,ident)
             current_schema=state.get('schema_version')==SCHEMA_VERSION
-            if current_schema and state.get('complete') and not state.get('refresh_requested') and time.time()-state.get('at',0)<self.runtime.interval():
-                if (self.store.cached('box-summary',ident) or {}).get('at',0)<state.get('at',0):self.summarize(ident)
-                return True
+            if current_schema and state.get('complete') and not state.get('refresh_requested'):
+                if not recent:
+                    if (self.store.cached('box-summary',ident) or {}).get('at',0)<state.get('at',0):self.summarize(ident)
+                    return True
+                baseline = state.get('newest_update')
+                if baseline is None:
+                    with self.store.lock:
+                        baseline = self.store.db.execute("SELECT max(json_extract(payload,'$.updated')) FROM box_scenes WHERE source=? AND profile=?", (source,ident)).fetchone()[0]
+                state.update(complete=False, page=1, delta=True, baseline=baseline or '', newest_update=baseline or '')
+                self.store.cache('box-state', key, state, 10**12)
             if not current_schema or not state.get('entity') or state.get('complete'):
                 performer=self.resolve(source,ident,name,state)
                 state={'entity':performer['id'],'performer':performer,'name':performer['name'],
                        'page':1,'run':str(time.time_ns()),'status':'partial','complete':False,'at':time.time(),'schema_version':SCHEMA_VERSION}
                 self.store.cache('box-state',key,state,10**12)
             page=state.get('page',1);entity=state['entity']
+            delta = state.get('delta', False)
+            baseline = state.get('baseline', '')
             query=SCENES.replace('release_date','release_date production_date') if source=='stashdb' else SCENES
             result=self.graphql(source,query,{'input':{'performers':{'value':[entity],'modifier':'INCLUDES'},
-                             'page':page,'per_page':PAGE_SIZE,'sort':'CREATED_AT','direction':'ASC'}}).get('queryScenes')
+                             'page':page,'per_page':PAGE_SIZE,'sort':'UPDATED_AT' if delta else 'CREATED_AT',
+                             'direction':'DESC' if delta else 'ASC'}}).get('queryScenes')
             if not isinstance(result,dict) or not isinstance(result.get('scenes'),list):raise SourceError('invalid-json')
             scenes=result['scenes'];total=int(result['count'])
             if (not scenes and (page-1)*PAGE_SIZE<total) or (len(scenes)<PAGE_SIZE and (page-1)*PAGE_SIZE+len(scenes)<total):
@@ -293,6 +307,8 @@ class StashBox:
             kept=[]
             for row in scenes:
                 if row.get('deleted'):continue
+                if delta and baseline and str(row.get('updated') or '') < baseline:
+                    continue
                 # Never trust an unexpected scene merely because it was returned by a filter.
                 if entity not in {p.get('performer',{}).get('id') for p in row.get('performers') or []}:continue
                 scene={'id':row['id'],'title':clean(row.get('title')) or 'Ohne Titel','date':row.get('release_date'),
@@ -307,11 +323,17 @@ class StashBox:
                        'performers':[{'id':p['performer']['id'],'name':clean(p['performer']['name'])} for p in row.get('performers') or [] if p.get('performer')],
                        'at':time.time()}
                 kept.append(scene)
-            complete=page*PAGE_SIZE>=total
-            state.update(page=page+1,total=total,complete=complete,status='complete' if complete else 'partial',at=time.time())
+            complete = page*PAGE_SIZE >= total or (delta and baseline and any(str(row.get('updated') or '') < baseline for row in scenes))
+            newest_update = max([state.get('newest_update') or '', *(str(row.get('updated') or '') for row in scenes)])
+            state.update(page=page+1,total=total,complete=bool(complete),status='complete' if complete else 'partial',at=time.time(),newest_update=newest_update)
             state.pop('error',None)
             # Page data and the resume cursor are committed together, including zero-scene performers.
             with self.store.lock,self.store.db:
+                self.store.db.execute('INSERT OR IGNORE INTO box_scene_profiles VALUES(?,?,?)', (source,entity,ident))
+                if delta:
+                    existing = dict(self.store.db.execute('SELECT id,payload FROM box_scenes WHERE source=? AND profile=?', (source,ident)))
+                    kept = [row for row in kept if row['id'] not in existing or not row.get('updated')
+                            or self.store.decode(existing[row['id']]).get('updated') != row['updated']]
                 self.store.db.executemany('''INSERT INTO box_scenes VALUES(?,?,?,?,?) ON CONFLICT(source,profile,id)
                   DO UPDATE SET payload=excluded.payload,run=excluded.run''',
                   ((source,ident,r['id'],json.dumps(r,ensure_ascii=False),state['run']) for r in kept))
@@ -322,13 +344,19 @@ class StashBox:
                                 image={**picture,'source':BOXES[source]['name']+' · Szenenbild','page':scene['url'],'kind':'scene','scene':scene['title']}
                                 self.store.db.execute('INSERT OR REPLACE INTO source_gallery VALUES(?,?,?,?,?)',(ident,source,'scene:'+scene['id'],picture['url'],json.dumps(image)))
                 if complete:
-                    actual=self.store.db.execute('SELECT count(*) FROM box_scenes WHERE source=? AND profile=? AND run=?',(source,ident,state['run'])).fetchone()[0]
+                    if delta:
+                        actual = self.store.db.execute('SELECT count(*) FROM box_scenes WHERE source=? AND profile=?',(source,ident)).fetchone()[0]
+                    else:
+                        actual = self.store.db.execute('SELECT count(*) FROM box_scenes WHERE source=? AND profile=? AND run=?',(source,ident,state['run'])).fetchone()[0]
                     if actual!=total:
                         # Moving/deleted/duplicated source pages must not look complete.
                         # Keep good evidence and retry a fresh stable traversal later.
                         complete=False
-                        state.update(complete=False,status='partial',error='pagination',page=1,run=str(time.time_ns()))
-                    else:self.store.db.execute('DELETE FROM box_scenes WHERE source=? AND profile=? AND run!=?',(source,ident,state['run']))
+                        state.update(complete=False,status='partial',page=1,run=str(time.time_ns()),delta=False,baseline='',newest_update='')
+                        if not delta:
+                            state['error'] = 'pagination'
+                    elif not delta:
+                        self.store.db.execute('DELETE FROM box_scenes WHERE source=? AND profile=? AND run!=?',(source,ident,state['run']))
                 self.store.db.execute('INSERT INTO cache VALUES(?,?,?,?) ON CONFLICT(kind,key) DO UPDATE SET payload=excluded.payload,expires=excluded.expires',
                                       ('box-state',key,json.dumps(state),time.time()+10**12))
             self.summarize(ident)
@@ -432,9 +460,84 @@ class StashBox:
                 'note':f"{scenes:,} gespeicherte Szenenzuordnungen · {counts['done']:,} Profile eingelesen · {counts['ambiguous']:,} Zuordnungen offen · {counts['missing']:,} ohne Treffer · {counts['error']:,} Abrufe später erneut"}
 
     def run_now(self):
+        for source in BOXES:
+            state = self.store.cached('box-scene-changes', source)
+            if state and not state.get('error'):
+                self.store.cache('box-scene-changes', source, {**state, 'next':0}, 10**12)
+        with self.guard:
+            self.seed_at = 0
+        self.start();self.wake.set()
+
+    def seed_scene_profiles(self):
+        if self.store.cached('box-scene-profiles', 'migrated'):
+            return
+        def mappings():
+            for key, payload in self.store.iter_rows("SELECT key,payload FROM cache WHERE kind='box-state'"):
+                source, _, ident = key.partition(':')
+                entity = self.store.decode(payload).get('entity')
+                if source in BOXES and ident and entity:
+                    yield source, str(entity), ident
         with self.store.lock,self.store.db:
-            self.store.db.execute("UPDATE box_queue SET due=0 WHERE state!='running'")
-        self.seed_at=0;self.start();self.wake.set()
+            self.store.db.executemany('INSERT OR IGNORE INTO box_scene_profiles VALUES(?,?,?)', mappings())
+            self.store.cache('box-scene-profiles', 'migrated', True, 10**12)
+
+    def recent_scenes(self, source):
+        state = self.store.cached('box-scene-changes', source) or {}
+        now = time.time()
+        if state.get('next', 0) > now:
+            return
+        self.seed_scene_profiles()
+        baseline = state.get('baseline', '')
+        boundary = set(state.get('boundary', ()))
+        if not state:
+            with self.store.lock:
+                baseline = self.store.db.execute("SELECT max(json_extract(payload,'$.updated')) FROM box_scenes WHERE source=?", (source,)).fetchone()[0] or ''
+                if baseline:
+                    boundary = {row[0] for row in self.store.db.execute("SELECT DISTINCT id FROM box_scenes WHERE source=? AND json_extract(payload,'$.updated')=?", (source,baseline))}
+        bootstrap = not baseline and not state.get('initialized')
+        page = state.get('page', 1)
+        try:
+            result = self.graphql(source, SCENE_CHANGES, {'input': {'page':page, 'per_page':PAGE_SIZE,
+                'sort':'UPDATED_AT', 'direction':'DESC'}}).get('queryScenes')
+            if not isinstance(result,dict) or not isinstance(result.get('scenes'), list):
+                raise SourceError('invalid-json')
+            rows, total = result['scenes'], int(result['count'])
+            if (not rows and (page-1)*PAGE_SIZE < total) or (len(rows)<PAGE_SIZE and (page-1)*PAGE_SIZE+len(rows)<total):
+                raise SourceError('pagination')
+            if any(not row.get('id') or not row.get('updated') for row in rows):
+                raise SourceError('invalid-json')
+        except SourceError as error:
+            wait = max(now+600, error.retry_at)
+            self.store.cache('box-scene-changes', source, {**state, 'baseline':baseline,
+                'boundary':sorted(boundary), 'next':wait, 'error':error.reason}, 10**12)
+            return
+
+        newest = state.get('newest', baseline)
+        newest_ids = set(state.get('newest_ids', boundary))
+        entities = set()
+        for row in rows:
+            updated, ident = row['updated'], row['id']
+            if updated > newest:
+                newest, newest_ids = updated, set()
+            if updated == newest:
+                newest_ids.add(ident)
+            if not bootstrap and (updated > baseline or (updated == baseline and ident not in boundary)):
+                entities.update(item['performer']['id'] for item in row.get('performers') or [] if item.get('performer'))
+        complete = bootstrap or page*PAGE_SIZE >= total or any(row['updated'] < baseline for row in rows)
+        with self.store.lock,self.store.db:
+            for entity in entities:
+                self.store.db.execute('''UPDATE box_queue SET due=-1,
+                    state=CASE WHEN state='done' THEN 'pending' ELSE state END
+                    WHERE source=? AND state IN ('done','pending','running') AND profile IN (
+                    SELECT profile FROM box_scene_profiles WHERE source=? AND entity=?
+                    UNION SELECT profile FROM source_catalog WHERE source=? AND entity=?
+                    )''', (source,source,entity,source,entity))
+            if complete:
+                next_state = {'page':1, 'baseline':newest, 'boundary':sorted(newest_ids), 'initialized':True, 'next':time.time()+self.runtime.interval()}
+            else:
+                next_state = {'page':page+1, 'baseline':baseline, 'boundary':sorted(boundary),
+                              'newest':newest, 'newest_ids':sorted(newest_ids), 'initialized':True, 'next':0}
+            self.store.cache('box-scene-changes', source, next_state, 10**12)
 
     def set_current(self,name):
         with self.guard:
@@ -450,17 +553,20 @@ class StashBox:
                 if not self.runtime.wait_worker('scenes',index,'scenes',self.stop):return
                 self.seed()
                 enabled=[s['id'] for s in self.catalog() if s['configured']]
+                if index == 0:
+                    for source in enabled:
+                        self.recent_scenes(source)
                 row=None
                 with self.store.lock,self.store.db:
                     if enabled:
-                        row=self.store.db.execute('SELECT source,profile,name FROM box_queue WHERE source IN ('+','.join('?'*len(enabled))+') AND due<=? AND state!=\'running\' ORDER BY priority DESC,due,profile LIMIT 1',(*enabled,time.time())).fetchone()
-                    if row:self.store.db.execute("UPDATE box_queue SET state='running' WHERE source=? AND profile=?",row[:2])
+                        row=self.store.db.execute('SELECT source,profile,name,due FROM box_queue WHERE source IN ('+','.join('?'*len(enabled))+') AND due<=? AND state IN (\'pending\',\'error\') ORDER BY priority DESC,due,profile LIMIT 1',(*enabled,time.time())).fetchone()
+                    if row:self.store.db.execute("UPDATE box_queue SET state='running',due=0 WHERE source=? AND profile=?",row[:2])
                 if not row:
                     self.wake.wait(3);self.wake.clear();continue
-                source,ident,name=row;self.set_current(BOXES[source]['name']+' · '+name)
+                source,ident,name,scheduled=row;self.set_current(BOXES[source]['name']+' · '+name)
                 try:
-                    complete=self.ingest(source,ident,name)
-                    status='done' if complete else 'pending';due=time.time()+(self.runtime.interval() if complete else 0)
+                    complete=self.ingest(source, ident, name, recent=scheduled<0)
+                    status='done' if complete else 'pending';due=0
                 except SourceError as error:
                     status=error.reason if error.reason in ('missing','ambiguous') else 'error'
                     delay=7*86400 if status in ('missing','ambiguous') else 1800 if error.reason=='blocked' else 300
@@ -468,8 +574,11 @@ class StashBox:
                     state=self.state(source,ident);state.update(error=error.reason,last_attempt=time.time())
                     self.store.cache('box-state',source+':'+ident,state|({'status':error.reason} if not state.get('entity') else {}),10**12)
                 with self.store.lock,self.store.db:
-                    self.store.db.execute('UPDATE box_queue SET state=?,due=?,priority=CASE WHEN ? THEN 0 ELSE priority END WHERE source=? AND profile=?',
-                                          (status,due,int(status!='pending'),source,ident))
+                    self.store.db.execute('''UPDATE box_queue SET
+                        state=CASE WHEN due<0 AND ?='done' THEN 'pending' ELSE ? END,
+                        due=CASE WHEN due<0 AND ? IN ('done','pending') THEN due ELSE ? END,
+                        priority=CASE WHEN ? THEN 0 ELSE priority END WHERE source=? AND profile=?''',
+                        (status,status,status,due,int(status!='pending'),source,ident))
             except Exception:
                 # No raw exception/HTTP text: credentials must not reach logs or the UI.
                 if 'row' in locals() and row:

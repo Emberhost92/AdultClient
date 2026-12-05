@@ -6,9 +6,12 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import io
+import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 from export_models import clean, export, encode
 from portable_support import merge_pending, Portable
@@ -102,6 +105,72 @@ class ReleaseTests(unittest.TestCase):
             controller.image_urls=lambda:iter(['https://example.org/another.png'])
             with patch('urllib.request.urlopen') as request:
                 controller.download_images();request.assert_not_called()
+
+    def test_image_jobs_run_in_parallel_and_repair_a_missing_file_on_resume(self):
+        from PIL import Image
+        picture = io.BytesIO()
+        Image.new('RGB', (4, 4), 'gold').save(picture, 'PNG')
+        raw = picture.getvalue()
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            (path/'release.json').write_text('{"version":"test","repository":""}')
+            controller = Portable(SimpleNamespace(split_kodi_url=lambda url: (url, {})), path, path)
+            urls = [f'https://images{index}.example/img.png' for index in range(6)]
+            controller.image_urls = lambda: iter([*urls, *urls])
+            calls = []
+            guard = threading.Lock()
+            active = peak = 0
+
+            def open_image(request, timeout):
+                nonlocal active, peak
+                with guard:
+                    calls.append(request.full_url)
+                    active += 1
+                    peak = max(peak, active)
+                time.sleep(.04)
+                with guard:
+                    active -= 1
+                return io.BytesIO(raw)
+
+            with patch('urllib.request.urlopen', side_effect=open_image):
+                controller.download_images()
+                self.assertCountEqual(calls, urls)
+                self.assertGreaterEqual(peak, 2)
+                self.assertEqual(controller.status()['images']['stored'], 6)
+                target = hashlib.sha256(urls[0].encode()).hexdigest()
+                (controller.image_dir/target).unlink()
+                calls.clear()
+                controller.download_images()
+                self.assertEqual(calls, urls[:1])
+                self.assertEqual(controller.cached_image(urls[0]), (raw, 'image/png'))
+
+    def test_image_rate_limit_skips_that_host_and_persists_retry(self):
+        from PIL import Image
+        picture = io.BytesIO()
+        Image.new('RGB', (4, 4)).save(picture, 'PNG')
+        raw = picture.getvalue()
+        urls = ['https://slow.example/a.png', 'https://slow.example/b.png', 'https://other.example/c.png']
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root/'release.json').write_text('{"version":"test","repository":""}')
+            app = SimpleNamespace(split_kodi_url=lambda url: (url, {}))
+            controller = Portable(app, root, root)
+            controller.image_urls = lambda: iter(urls)
+
+            def open_image(request, timeout):
+                if request.host == 'slow.example':
+                    raise HTTPError(request.full_url, 429, 'limited', {'Retry-After':'60'}, None)
+                return io.BytesIO(raw)
+
+            with patch('urllib.request.urlopen', side_effect=open_image) as request:
+                controller.download_images()
+                self.assertEqual(request.call_count, 2)
+            self.assertEqual(controller.cached_image(urls[2]), (raw, 'image/png'))
+            resumed = Portable(app, root, root)
+            resumed.image_urls = lambda: iter(urls)
+            with patch('urllib.request.urlopen') as request:
+                resumed.download_images()
+                request.assert_not_called()
 
     def test_bad_update_rolls_back_public_data_and_keeps_private_data(self):
         with tempfile.TemporaryDirectory() as folder:

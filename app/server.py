@@ -249,9 +249,11 @@ def split_kodi_url(url):
     return base, headers
 
 
-def rewrite_playlist(text, playlist_url, forward_headers):
+def rewrite_playlist(text, playlist_url, forward_headers, permits=None):
     def wrap(target):
         absolute = urllib.parse.urljoin(playlist_url, target.strip())
+        if permits and not permits(absolute):
+            return "/api/stream?denied=1"
         if not absolute.startswith(("https://", "http://")):
             return absolute
         query = {"url": absolute}
@@ -4382,9 +4384,7 @@ def star_profile(star_id, name, enrich=False):
     thumb = str(raw.get("thumb") or "")
     if not thumb.startswith("http"):
         thumb = ""
-    bio = str(raw.get("bio") or "").strip()
-    if len(bio) > 4000:
-        bio = bio[:3999].rstrip() + "…"
+    bio = _star_source_bio(raw.get("bio"))
     aliases = _star_words(raw.get("aliases"), 24)
     tags = [tag for tag in _star_words(raw.get("tags"), 24) if tag.casefold() not in ("trending", "live")]
     facts = []
@@ -4552,9 +4552,9 @@ def _star_drain(inflight):
     inflight.clear()
 
 
-def _star_commit_cursor(job, work, cursor, inflight):
+def _star_commit_cursor(job, checked, total, inflight):
     _star_drain(inflight)
-    _job_cursor_put(job, {"index":cursor,"total":len(work),"key":work[cursor-1][0] if cursor else "", "done":False,"checkpoint":time.time()})
+    _job_cursor_put(job, {"index":checked,"total":total,"done":False,"checkpoint":time.time()})
 
 
 def _star_extra_load():
@@ -4863,7 +4863,7 @@ def _star_people_cards():
     return cards
 
 
-def _av_store_cards_locked(cards, index):
+def _av_store_cards_locked(cards, index, only_new=False):
     global _people_gen
     data = _star_extra_load()
     people = data.get("people")
@@ -4892,16 +4892,19 @@ def _av_store_cards_locked(cards, index):
             "last_seen": today,
         }
         pos = by_id.get(ident)
+        if only_new and pos is not None:
+            continue
         if pos is None:
             row["first_seen"] = time.time()
             people.append(row)
             by_id[ident] = len(people) - 1
             added += 1
         else:
-            if people[pos].get("first_seen"):
-                row["first_seen"] = people[pos]["first_seen"]
-            if row == people[pos]:
+            previous = people[pos]
+            if all(previous.get(field) == value for field, value in row.items() if field != 'last_seen'):
                 continue
+            if previous.get("first_seen"):
+                row["first_seen"] = previous["first_seen"]
             people[pos] = row
             updated += 1
         if _star_store is not None:
@@ -4913,10 +4916,10 @@ def _av_store_cards_locked(cards, index):
     return added, updated
 
 
-def _av_store_cards(cards, row=None, save=False):
+def _av_store_cards(cards, row=None, save=False, only_new=False):
     index = star_index()
     with _star_extra_lock:
-        added, updated = _av_store_cards_locked(cards, index)
+        added, updated = _av_store_cards_locked(cards, index, only_new=only_new)
         if row is not None:
             sync = _star_extra_load().setdefault("sync", {})
             if not isinstance(sync, dict):
@@ -5010,12 +5013,12 @@ def _star_activity_jobs(texts, lang, row, people):
     lang_next = float(lang.get("next") or 0)
     cool = float(lang.get("cool") or 0)
     lang_now = time.time()
-    if lang.get("running") and cool > lang_now:
+    if cool > lang_now:
         jobs.append(_job_pack(
-            "lang", "Deutsche Texte", True, "Übersetzung pausiert, gleich wieder weiter",
+            "lang", "Deutsche Texte", False, "Übersetzung pausiert, gleich wieder weiter",
             seen, total, note, eta=int(cool - lang_now), eta_kind="starts",
         ))
-    elif (not lang.get("running")) and lang_next > lang_now and total and ready >= total:
+    elif (not lang.get("running")) and lang_next > lang_now and total and seen >= total:
         jobs.append(_job_pack(
             "lang", "Deutsche Texte", False, "Diese Runde ist durch", total, total, note,
             eta=int(lang_next - lang_now), eta_kind="starts",
@@ -5336,7 +5339,7 @@ def _av_walk():
                 "next": 0,
                 "error": "",
             }
-            new_added, new_updated = _av_store_cards(cards, new_row, save=False)
+            new_added, new_updated = _av_store_cards(cards, new_row, save=False, only_new=True)
             done = page >= pages
             new_row["added"] = added + new_added
             new_row["updated"] = updated + new_updated
@@ -5349,7 +5352,6 @@ def _av_walk():
             if done:
                 _av_run["running"] = False
                 continue
-            time.sleep(1.2)
         except Exception:
             debug_log("server", "star", "analvids seite", {"err": traceback.format_exc()[-240:]})
             try:
@@ -6357,7 +6359,7 @@ def _star_more_note_skip(key):
     _star_more_load_skip()
     _star_more_fail.pop(key, None)
     _star_more_skip.add(key)
-    _star_more_skip_at[key] = time.time()
+    _star_more_skip_at.pop(key, None)
     _star_more_run["empty"] = int(_star_more_run.get("empty") or 0) + 1
 
 
@@ -6378,7 +6380,7 @@ def _star_more_flush(force=False):
             "fail": dict(_star_more_fail),
             "seen": int(_star_more_run.get("seen") or 0),
         }
-        _star_extra_save()
+        _star_extra_save(force=force)
     _star_more_saved_at = now
 
 
@@ -6401,16 +6403,11 @@ def _star_more_needs(key):
     rec = _star_extra_get(key)
     if isinstance(rec, dict) and rec.get("reason") == "age":
         return False
-    if _star_service().sources_due(key):
-        return True
-    if int(_star_more_fail.get(key) or 0) >= 3:
-        return False
     if isinstance(rec, dict) and rec.get("ok"):
-        if _star_about_dirty(rec) or rec.get("more_rev") != 1 or time.time()-float(rec.get("more_at") or 0)>_star_runtime_hub().interval():
-            return True
-        return _star_more_images_due(rec)
-    _star_more_load_skip()
-    if key in _star_more_skip and time.time()-float(_star_more_skip_at.get(key) or 0)>7*86400:
+        if not (_star_about_dirty(rec) or rec.get("more_rev") != 1 or _star_more_images_due(rec)):
+            return False
+    skipped_at = _star_more_skip_at.get(key)
+    if key in _star_more_skip and skipped_at and time.time()-float(skipped_at)>7*86400:
         _star_more_skip.discard(key)
         _star_more_fail.pop(key,None)
     return key not in _star_more_skip
@@ -6445,7 +6442,8 @@ def _star_more_schedule(key, name, front=False):
 def _more_fetch(key, name):
     job_wait()
     try:
-        _star_more_one(key, name, prefetch=_STAR_PREFETCH_STEPS, save=False)
+        if _star_more_needs(key):
+            _star_more_one(key, name, prefetch=_STAR_PREFETCH_STEPS, save=False)
         _star_more_flush()
     except Exception:
         debug_log("server", "star", "mehr quelle fehler", {"err": traceback.format_exc()[-240:]})
@@ -6455,107 +6453,48 @@ def _more_fetch(key, name):
 
 def _star_more_loop():
     saved = _job_cursor_get("more")
-    resume_saved = saved if not saved.get("done") else {}
-    cursor = int(saved.get("index") or 0)
-    names = []
-    nxt = float(saved.get("next") or 0)
-    reset_on_wake = bool(saved.get("done"))
-    if saved.get("done") and nxt > time.time():
-        _star_more_run["next"] = nxt
-        _star_more_run["cursor"] = int(saved.get("total") or saved.get("index") or 0)
-        _star_more_run["queue"] = int(saved.get("total") or 0)
-    else:
-        _star_more_run["cursor"] = cursor
-        _star_more_run["queue"] = int(saved.get("total") or 0)
+    next_at = float(saved.get("next") or 0) if saved.get("done") else 0
+    _star_more_run.update(next=next_at, cursor=int(saved.get("index") or 0), queue=int(saved.get("total") or 0))
+    runtime = _star_runtime_hub()
     pool = futures.ThreadPoolExecutor(max_workers=3, thread_name_prefix="star-more")
-    inflight = []
-    while True:
-        nxt = _star_runtime_hub().due("more", nxt)
-        with _star_more_lock:
-            item = _star_more_queue.pop(0) if _star_more_queue else None
-        if item:
-            job_wait()
-            try:
-                try:
-                    _star_more_one(item[0], item[1], prefetch=_STAR_PREFETCH_STEPS, save=True)
-                except Exception:
-                    debug_log("server", "star", "mehr quelle fehler", {"err": traceback.format_exc()[-240:]})
-            finally:
-                job_done()
-            time.sleep(0.05)
-            continue
-        if nxt > time.time():
-            time.sleep(5)
-            continue
-        if reset_on_wake:
-            cursor = 0
-            names = []
-            reset_on_wake = False
-            nxt = 0
-            _star_more_run["next"] = 0
-        if cursor >= len(names):
-            for fut in inflight:
-                try:
-                    fut.result()
-                except Exception:
-                    pass
-            inflight = []
-            if names:
-                when = time.time() + _star_runtime_hub().interval()
-                nxt = when
-                _star_more_run["next"] = when
-                _star_more_run["cursor"] = len(names)
-                _star_more_run["queue"] = len(names)
-                _star_more_run["current"] = ""
-                _job_cursor_put("more", {
-                    "index": len(names),
-                    "total": len(names),
-                    "done": True,
-                    "next": when,
-                    "key": "",
-                }, force=True)
-                names = []
-                cursor = 0
-                continue
-            try:
-                names = _babe_queue()
-                if resume_saved:
-                    cursor = star_store.resume_position(names, resume_saved)
-                    resume_saved = {}
-            except Exception:
-                names = []
-                debug_log("server", "star", "mehr quelle liste", {"err": traceback.format_exc()[-200:]})
-            nxt = 0
-            _star_more_run["next"] = 0
-            if cursor > len(names):
-                cursor = 0
-            if not names:
-                time.sleep(20)
-            continue
-        key, name = names[cursor]
-        cursor += 1
-        _star_more_run["cursor"] = cursor
-        _star_more_run["queue"] = len(names)
-        try:
-            due = _star_more_needs(key)
-        except Exception:
-            due = False
-        if not due:
-            if cursor % 200 == 0:
-                _star_commit_cursor("more", names, cursor, inflight)
-                time.sleep(0.002)
-            continue
-        _star_more_run["current"] = name
-        _star_more_run["seen"] = int(_star_more_run.get("seen") or 0) + 1
-        inflight.append(pool.submit(_more_fetch, key, name))
-        if len(inflight) >= 3:
-            try:
-                inflight.pop(0).result()
-            except Exception:
-                pass
-        if cursor % 8 == 0:
-            _star_commit_cursor("more", names, cursor, inflight)
 
+    def priority():
+        with _star_more_lock:
+            return _star_more_queue.pop(0) if _star_more_queue else None
+
+    while True:
+        next_at = runtime.due("more", next_at)
+        item = priority()
+        if item:
+            _more_fetch(*item)
+        if next_at > time.time():
+            time.sleep(.5 if item else 2)
+            continue
+        try:
+            names = _babe_queue()
+            pending = [(key, name) for key, name in names if _star_more_needs(key)]
+            total = len(names)
+            checked = total - len(pending)
+            _star_more_run.update(next=0, cursor=checked, queue=total)
+            for start in range(0, len(pending), 8):
+                runtime.wait("more")
+                batch = pending[start:start + 8]
+                _star_more_run["current"] = batch[0][1]
+                _star_more_run["seen"] += len(batch)
+                inflight = [pool.submit(_more_fetch, key, name) for key, name in batch]
+                item = priority()
+                if item:
+                    _more_fetch(*item)
+                checked += len(batch)
+                _star_commit_cursor("more", checked, total, inflight)
+                _star_more_run["cursor"] = checked
+            next_at = time.time() + (runtime.interval() if total else 20)
+            _star_more_flush(force=True)
+            _star_more_run.update(next=next_at, current="")
+            _job_cursor_put("more", {"index":checked, "total":total, "done":True, "next":next_at, "checkpoint":time.time()}, force=True)
+        except Exception:
+            debug_log("server", "star", "mehr quelle liste", {"err": traceback.format_exc()[-200:]})
+            time.sleep(5)
 
 
 def _star_more_prefetch(key, steps, save):
@@ -6591,8 +6530,7 @@ def _star_more_one(key, name, prefetch=2, save=True):
         ]
         _star_extra_put(key, rec, save=False)
         rec = _star_extra_get(key) or rec
-    fresh_more = isinstance(rec,dict) and time.time()-float(rec.get("more_at") or 0)<_star_runtime_hub().interval()
-    if isinstance(rec, dict) and rec.get("ok") and rec.get("more_rev") == 1 and not _star_about_dirty(rec) and fresh_more:
+    if isinstance(rec, dict) and rec.get("ok") and rec.get("more_rev") == 1 and not _star_about_dirty(rec):
         if not _star_more_images_due(rec):
             return
         if "image_next" not in rec:
@@ -6611,7 +6549,7 @@ def _star_more_one(key, name, prefetch=2, save=True):
                     _star_extra_put(key, current, save=False)
         _star_more_prefetch(key, prefetch, save)
         return
-    about = str(rec.get("about") or "").strip() if isinstance(rec, dict) and rec.get("ok") and fresh_more else ""
+    about = str(rec.get("about") or "").strip() if isinstance(rec, dict) and rec.get("ok") else ""
     source = str(rec.get("about_source") or "") if isinstance(rec, dict) and rec.get("ok") else ""
     facts = []
     texts = {}
@@ -6759,9 +6697,7 @@ _star_more_one_unlocked = _star_more_one
 
 def _star_more_one(key, name, prefetch=2, save=True):
     with _star_runtime_hub().key_lock("profile-more:"+key):
-        result = _star_more_one_unlocked(key,name,prefetch,save)
-        _star_service().enrich_sources(key,name)
-        return result
+        return _star_more_one_unlocked(key,name,prefetch,save)
 
 
 def _star_gallery_step(key, save=True):
@@ -6812,8 +6748,6 @@ def _star_enrich(key, name, force=False, save=True, log=True):
     if cached and fresh and not force:
         if log and _star_more_due(key):
             _star_more_schedule(key, name, front=True)
-        return _star_extra_public(cached)
-    if cached and force and fresh and cached.get("image_full") and cached.get("more_rev") == 1:
         return _star_extra_public(cached)
     with _star_fetch_lock:
         pending = _star_fetching.get(key)
@@ -7127,6 +7061,11 @@ def _star_lang_key(profile):
     return _star_trend_id(profile.get("name") or "")
 
 
+def _star_source_bio(bio):
+    bio = str(bio or "").strip()
+    return bio[:3999].rstrip() + "…" if len(bio) > 4000 else bio
+
+
 def _star_lang_blob(profile):
     extra = profile.get("extra") if isinstance(profile.get("extra"), dict) and profile["extra"].get("ok") else {}
     career = extra.get("career") if isinstance(extra.get("career"), dict) else {}
@@ -7195,10 +7134,7 @@ def _star_lang_put(key, rec, save=True):
 def _star_lang_fresh(rec, stamp):
     if not isinstance(rec, dict) or rec.get("stamp") != stamp:
         return False
-    age = time.time() - float(rec.get("at") or 0)
-    if rec.get("ok"):
-        return age < 30 * 24 * 3600
-    return age < 2 * 3600
+    return bool(rec.get("ok")) or time.time() - float(rec.get("at") or 0) < 2 * 3600
 
 
 def _star_lang_public(rec):
@@ -7414,9 +7350,8 @@ def _translate_profile(profile, deadline, previous=None):
 
 def _star_lang_run(key, profile, event):
     try:
-        previous = _star_lang_get(key)
-        rec = _translate_profile(profile, time.time() + 40, previous if isinstance(previous, dict) else None)
-        _star_lang_put(key, rec)
+        _star_lang_translate_stored(profile)
+        rec = _star_lang_get(key) or {}
         debug_log("server", "star", "sprache", {
             "name": profile.get("name") or "",
             "ok": bool(rec.get("ok")),
@@ -7477,30 +7412,35 @@ def star_lang_payload(star_id, name, fresh=False):
 
 
 def _star_lang_targets():
-    """Profile mit vorhandenem Text. Kein Babepedia-Lauf und keine leeren Karten."""
-    index = star_index()
-    work = []
-    seen = set()
-    for raw in index.get("rows") or []:
-        if not str(raw.get("bio") or "").strip():
-            continue
+    extra = _star_extra_load()
+    profiles = extra["profiles"]
+    candidates = {}
+    for raw in star_index().get("rows") or []:
+        bio = _star_source_bio(raw.get("bio"))
         ident = str(raw.get("id") or "").strip()
-        if not ident or ident in seen:
-            continue
-        seen.add(ident)
-        work.append((ident, str(raw.get("name") or "").strip()))
-    for key, rec in list((_star_extra_load().get("profiles") or {}).items()):
-        if key in seen or not isinstance(rec, dict) or not rec.get("ok"):
-            continue
-        if not any(str(rec.get(name) or "").strip() for name in ("about", "credits", "production", "known_for")):
-            continue
-        seen.add(str(key))
-        work.append((str(key), str(rec.get("name") or "").strip()))
-    for ident,name in _star_service().translation_targets():
-        if ident not in seen:
-            seen.add(ident)
-            work.append((ident,name))
-    return work
+        if ident and bio:
+            candidates.setdefault(ident, (str(raw.get("name") or "").strip(), bio))
+    for ident, record in list(profiles.items()):
+        if isinstance(record, dict) and record.get("ok") and any(record.get(field) for field in ("about", "credits", "production", "known_for")):
+            candidates.setdefault(ident, (str(record.get("name") or "").strip(), ""))
+
+    service = _star_service()
+    for ident, name, bio in service.library.translation_targets():
+        candidates[ident] = (name, bio)
+    pending, ready = {}, set()
+    for ident, (name, bio) in candidates.items():
+        cached = _star_lang_get(ident[:80])
+        if cached and cached.get("ok") and cached.get("stamp") == _star_lang_stamp({"bio":bio, "extra":profiles.get(ident)}):
+            ready.add(ident)
+        else:
+            pending[ident] = name
+    for ident, name, needs_translation in service.translation_targets():
+        if needs_translation:
+            ready.discard(ident)
+            pending.setdefault(ident, name)
+        elif ident not in pending:
+            ready.add(ident)
+    return list(pending.items()), len(ready)
 
 
 def _star_lang_batch_public():
@@ -7522,21 +7462,14 @@ def _star_lang_translate_stored(profile):
         return "skip"
     key = _star_lang_key(profile)
     stamp = _star_lang_stamp(profile)
-    cached = _star_lang_get(key)
-    if cached and _star_lang_fresh(cached, stamp) and cached.get("ok") and _lang_record_covers(cached, profile):
-        return "cached"
-    rec = None
-    for attempt in range(2):
-        rec = _translate_profile(profile, time.time() + 40, cached if isinstance(cached, dict) else None)
-        if rec.get("ok") or _tr_blocked():
-            break
-        time.sleep(1.2)
-    if not rec or not rec.get("ok"):
-        if rec:
-            _star_lang_put(key, rec, save=False)
-        return "fail"
-    _star_lang_put(key, rec, save=False)
-    return "ready"
+    with _star_runtime_hub().key_lock('translation:'+key):
+        cached = _star_lang_get(key)
+        if cached and _star_lang_fresh(cached, stamp) and cached.get("ok") and _lang_record_covers(cached, profile):
+            return "cached"
+        previous = cached if (cached or {}).get("stamp") == stamp else None
+        rec = _translate_profile(profile, time.time() + 40, previous)
+        _star_lang_put(key, rec, save=False)
+        return "ready" if rec.get("ok") else "fail"
 
 
 def _lang_already(profile):
@@ -7567,119 +7500,57 @@ def _lang_fetch(profile):
 
 
 def _star_lang_batch_pass():
-    from concurrent.futures import ThreadPoolExecutor
-    import threading
-    result_lock = threading.Lock()
+    runtime = _star_runtime_hub()
     saved = _job_cursor_get("lang")
-    now = time.time()
-    wait_until = float(saved.get("cool") or saved.get("next") or 0)
-    wait_until = _star_runtime_hub().due("lang", wait_until)
-    if wait_until > now:
-        _star_lang_batch_mark(running=not saved.get("done"), total=int(saved.get("total") or 0),
+    cool_until = float(saved.get("cool") or 0)
+    wait_until = max(runtime.due("lang", float(saved.get("next") or 0)), cool_until)
+    if wait_until > time.time():
+        _star_lang_batch_mark(running=False, total=int(saved.get("total") or 0),
             ready=int(saved.get("ready") or 0), skipped=int(saved.get("skipped") or 0),
-            failed=int(saved.get("failed") or 0), current="", next=wait_until if saved.get("done") else 0,
-            cool=0 if saved.get("done") else wait_until)
+            failed=int(saved.get("failed") or 0), current="", next=wait_until, cool=cool_until)
         return False
-    work = _star_lang_targets()
-    if not work:
-        return False
-    if saved.get("done"):
-        saved = {}
-    start = star_store.resume_position(work, saved)
-    ready = int(saved.get("ready") or 0) if start else 0
-    skipped = int(saved.get("skipped") or 0) if start else 0
-    failures = {str(key):str(name) for key,name in (saved.get("failures") or {}).items()}
-    if start and not failures and int(saved.get("failed") or 0):
-        failures = {ident:name for ident,name in work[:start] if not (_star_lang_get(ident) or {}).get("ok")}
-    if not start and saved.get("phase") != "retry":
-        failures = {}
-    total = len(work)
-    last = start
-    last_key = work[start-1][0] if start else ""
-    phase = "main"
-    remaining = []
+
+    work, ready = _star_lang_targets()
+    total = ready + len(work)
+    skipped = failed = 0
 
     def checkpoint(done=False, cool=0, next_at=0):
-        _job_cursor_put("lang", {"index":last,"id":last_key,"key":last_key,"total":total,
-            "ready":ready,"skipped":skipped,"failed":len(failures),"failures":failures,
-            "phase":phase,"retry":list(remaining),"done":done,"next":next_at,"cool":cool,
-            "checkpoint":time.time()}, force=True)
-        _star_lang_batch_mark(running=not done,total=total,ready=ready,skipped=skipped,
-            failed=len(failures),cool=cool,next=next_at,current="")
+        _job_cursor_put("lang", {"index":ready+skipped+failed, "total":total,
+            "ready":ready, "skipped":skipped, "failed":failed,
+            "done":done, "next":next_at, "cool":cool, "checkpoint":time.time()}, force=True)
+        _star_lang_batch_mark(running=False, total=total, ready=ready, skipped=skipped,
+            failed=failed, cool=cool, next=next_at or cool, current="")
 
     def translate(ident, name):
-        nonlocal ready, skipped
-        _star_runtime_hub().wait("lang")
-        _star_lang_batch_mark(running=True,total=total,current=name or ident,cool=0,next=0)
+        runtime.wait("lang")
         try:
-            profile = star_profile(ident,name,enrich=False)
-            state = _lang_already(profile) or _lang_fetch(profile)
-            if not _star_service().translate_sources(ident):
-                state = "fail"
+            profile = star_profile(ident, name, enrich=False)
+            result = _lang_already(profile) or _lang_fetch(profile)
+            return result if _star_service().translate_sources(ident) else "fail"
         except Exception:
-            state = "fail"
-            debug_log("server","star","Übersetzung fehlgeschlagen",{"id":ident})
-        with result_lock:
-            if state in ("ready","cached"):
-                ready += 1
-                failures.pop(ident,None)
-            elif state == "skip":
-                skipped += 1
-                failures.pop(ident,None)
-            else:
-                failures[ident] = name
-            _star_lang_batch_mark(ready=ready,skipped=skipped,failed=len(failures))
+            debug_log("server", "star", "Übersetzung fehlgeschlagen", {"id":ident})
+            return "fail"
 
-    def batch_size():
-        return getattr(_star_runtime_hub(),'limit',lambda lane:1)('translations')
-
-    def translate_many(rows):
-        if len(rows)==1:
-            translate(*rows[0])
-        elif rows:
-            with ThreadPoolExecutor(max_workers=len(rows),thread_name_prefix='star-lang-batch-worker') as pool:
-                pending=[pool.submit(translate,*row) for row in rows]
-                for future in pending:future.result()
-
-    if saved.get("phase") == "retry":
-        last = min(total,int(saved.get("index") or total))
-        last_key = work[last-1][0] if last else ""
-    else:
-        position=start
-        while position<total:
+    with futures.ThreadPoolExecutor(max_workers=star_runtime.PERFORMANCE["maximum"]["translations"],
+                                    thread_name_prefix="star-lang-batch-worker") as pool:
+        position = 0
+        while position < len(work):
             if _tr_blocked():
                 checkpoint(cool=_tr_cool_until)
                 return False
-            rows=work[position:position+batch_size()]
-            translate_many(rows)
-            position+=len(rows)
-            last,last_key = position,rows[-1][0]
-            if len(rows)>1 or last % 8 == 0 or _tr_blocked():
-                checkpoint(cool=_tr_cool_until if _tr_blocked() else 0)
-            if _tr_blocked():
-                return False
-    phase = "retry"
-    remaining = list(saved.get("retry",[])) if saved.get("phase") == "retry" else list(failures.keys())
-    # A failed identity survives restarts and retains its own partial text cache.
-    # One retry pass per round avoids repeatedly hammering a failing source.
-    while remaining:
-        ident = remaining[0]
-        if ident not in failures:
-            remaining.pop(0)
-            continue
-        if _tr_blocked():
-            checkpoint(cool=_tr_cool_until)
-            return False
-        chosen=remaining[:batch_size()]
-        translate_many([(key,failures[key]) for key in chosen if key in failures])
-        del remaining[:len(chosen)]
-        checkpoint(cool=_tr_cool_until if _tr_blocked() else 0)
-        if _tr_blocked():
-            return False
-    when = time.time()+_star_runtime_hub().interval()
-    checkpoint(done=True,next_at=when)
+            batch = work[position:position + runtime.limit("translations")]
+            _star_lang_batch_mark(running=True, total=total, ready=ready, skipped=skipped,
+                                  failed=failed, current=batch[0][1] or batch[0][0], next=0, cool=0)
+            for result in pool.map(lambda row: translate(*row), batch):
+                if result in ("ready", "cached"):
+                    ready += 1
+                elif result == "skip":
+                    skipped += 1
+                else:
+                    failed += 1
+            position += len(batch)
+    checkpoint(done=True, next_at=time.time()+(runtime.interval() if total else 20))
     return True
-
 
 
 def _star_lang_batch_run():
@@ -7799,6 +7670,11 @@ def _babe_queue():
 
 def _babe_fresh(key):
     return bool(key) and not _star_extra_stale(_star_extra_get(key))
+
+
+def _babe_library_pending(key):
+    record = _star_extra_get(key)
+    return not record or (not record.get("ok") and record.get("reason") not in ("age", "missing") and _star_extra_stale(record))
 
 
 def _star_about_dirty(rec):
@@ -8028,7 +7904,7 @@ def _babe_pull_loc(stream):
     return loc
 
 
-def _babe_take_loc(loc):
+def _babe_take_loc(loc, force=False):
     slug = _babe_slug(loc)
     if not slug:
         return False
@@ -8045,20 +7921,21 @@ def _babe_take_loc(loc):
     if known is not None:
         card = index["cards"][known]
         key = str(card.get("id") or "")
-        if key and not _babe_fresh(key):
+        if key and (force or not _babe_fresh(key)):
             job_wait()
             try:
-                _babe_note(_star_enrich(key, card.get("name") or name, save=False, log=False), key, card.get("name") or name)
+                _babe_note(_star_enrich(key, card.get("name") or name, force=force, save=False, log=False), key, card.get("name") or name)
             finally:
                 job_done()
             return True
         if key and _babe_needs_lang(key):
             _babe_translate(key, card.get("name") or name)
         return False
-    if _babe_fresh(ident):
+    if not force and _babe_fresh(ident):
         if _babe_needs_lang(ident):
             _babe_translate(ident, name)
         return False
+    cached = _star_extra_get(ident)
     url = loc if loc.startswith("https://www.babepedia.com/babe/") else (_star_babe_url(name) or "")
     job_wait()
     try:
@@ -8066,14 +7943,17 @@ def _babe_take_loc(loc):
     finally:
         job_done()
     if not page:
-        _star_extra_put(ident, {
+        rec = {
             "ok": False,
             "reason": reason or "missing",
             "url": "",
             "images": [],
             "image_full": reason != "timeout",
             "at": time.time(),
-        }, save=False)
+        }
+        if cached and cached.get("ok"):
+            rec = {**cached, "last_error":rec["reason"], "last_attempt":rec["at"]}
+        _star_extra_put(ident, rec, save=False)
         with _babe_guard:
             _babe_run["done"] += 1
         return True
@@ -8085,7 +7965,7 @@ def _babe_take_loc(loc):
         with _babe_guard:
             _babe_run["skipped"] += 1
         return True
-    _star_extra_put(ident, rec, save=False)
+    _star_extra_put(ident, _star_keep_extra(cached, rec), save=False)
     with _babe_guard:
         _babe_run["done"] += 1
     if not rec.get("ok"):
@@ -8110,18 +7990,6 @@ def _babe_take_loc(loc):
             _babe_run["hit"] += 1
         _babe_translate(ident, name)
     return True
-
-
-def _babe_queue_stored_lang():
-    with _star_extra_lock:
-        profiles = list((_star_extra_load().get("profiles") or {}).items())
-    for key, _rec in profiles:
-        if str(key).startswith("age:"):
-            continue
-        if _babe_needs_lang(key):
-            _babe_translate(key, "")
-        if len(_babe_lang_wait) >= 400:
-            break
 
 
 def _babe_names_row():
@@ -8182,13 +8050,6 @@ def _library_fetch(key, name):
         job_done()
 
 
-def _babe_stored_lang_once():
-    try:
-        _babe_queue_stored_lang()
-    except Exception:
-        debug_log("server", "star", "text nachzug sprache", {"err": traceback.format_exc()[-200:]})
-
-
 def _babe_lang_drain():
     while True:
         if not _babe_lang_wait:
@@ -8208,125 +8069,43 @@ def _babe_lang_drain():
 
 
 def _babe_library_loop():
-    with _babe_guard:
-        _babe_run["running"] = True
-        _babe_run["library"] = True
-    threading.Thread(target=_babe_stored_lang_once, name="star-text-backfill", daemon=True).start()
     saved = _job_cursor_get("library")
-    resume_saved = saved if not saved.get("done") else {}
-    cursor = int(saved.get("index") or 0)
-    nxt = float(saved.get("next") or 0)
-    if saved.get("done") and nxt > time.time():
-        total = int(saved.get("total") or saved.get("index") or 0)
-        with _babe_guard:
-            _babe_run["library"] = False
-            _babe_run["library_next"] = nxt
-            _babe_run["mode"] = "fertig"
-            _babe_run["current"] = ""
-            _babe_run["cursor"] = total
-            _babe_run["queue"] = total
-    else:
-        with _babe_guard:
-            _babe_run["library"] = True
-            _babe_run["mode"] = "bibliothek"
-            _babe_run["cursor"] = cursor
-            _babe_run["queue"] = int(saved.get("total") or 0)
-    queue = []
+    next_at = float(saved.get("next") or 0) if saved.get("done") else 0
+    with _babe_guard:
+        _babe_run.update(running=True, library=False, library_next=next_at, current="",
+                         cursor=int(saved.get("index") or 0), queue=int(saved.get("total") or 0))
+    runtime = _star_runtime_hub()
     pool = futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="star-text")
-    inflight = []
     while True:
         try:
-            nxt = _star_runtime_hub().due("texts", nxt)
-            if nxt > time.time():
+            next_at = runtime.due("texts", next_at)
+            if next_at > time.time():
                 time.sleep(5)
                 continue
-            if nxt:
-                cursor = 0
-                queue = []
-                nxt = 0
-                with _babe_guard:
-                    _babe_run["library"] = True
-                    _babe_run["library_next"] = 0
-                    _babe_run["mode"] = "bibliothek"
-            if cursor >= len(queue):
-                for fut in inflight:
-                    try:
-                        fut.result()
-                    except Exception:
-                        pass
-                inflight = []
-                if queue:
-                    when = time.time() + _star_runtime_hub().interval()
-                    nxt = when
-                    with _babe_guard:
-                        _babe_run["library"] = False
-                        _babe_run["library_next"] = when
-                        _babe_run["mode"] = "fertig"
-                        _babe_run["current"] = ""
-                        _babe_run["cursor"] = len(queue)
-                        _babe_run["queue"] = len(queue)
-                    _job_cursor_put("library", {
-                        "index": len(queue),
-                        "total": len(queue),
-                        "key": "",
-                        "done": True,
-                        "next": when,
-                    }, force=True)
-                    queue = []
-                    cursor = 0
-                    continue
-                try:
-                    queue = _babe_queue()
-                    if resume_saved:
-                        cursor = star_store.resume_position(queue, resume_saved)
-                        resume_saved = {}
-                except Exception:
-                    queue = []
-                    debug_log("server", "star", "text nachzug liste", {"err": traceback.format_exc()[-200:]})
-                with _babe_guard:
-                    _babe_run["library"] = True
-                    _babe_run["library_next"] = 0
-                    _babe_run["mode"] = "bibliothek"
-                    _babe_run["cursor"] = min(cursor, len(queue))
-                    _babe_run["queue"] = len(queue)
-                if cursor > len(queue):
-                    cursor = 0
-                if not queue:
-                    time.sleep(20)
-                continue
-            key, name = queue[cursor]
-            cursor += 1
-            fresh = _babe_fresh(key)
+            names = _babe_queue()
+            pending = [(key, name) for key, name in names if _babe_library_pending(key)]
+            total = len(names)
+            checked = total - len(pending)
             with _babe_guard:
-                _babe_run["cursor"] = cursor
-                _babe_run["queue"] = len(queue)
-                _babe_run["library"] = True
-                _babe_run["mode"] = "bibliothek"
-                if fresh:
-                    _babe_run["current"] = ""
-                else:
-                    _babe_run["current"] = name
-            if fresh:
-                if _babe_needs_lang(key):
-                    _babe_translate(key, name)
-                if cursor % 200 == 0:
-                    _star_commit_cursor("library", queue, cursor, inflight)
-                    time.sleep(0.004)
-                continue
-            inflight.append(pool.submit(_library_fetch, key, name))
-            if len(inflight) >= 4:
-                try:
-                    inflight.pop(0).result()
-                except Exception:
-                    pass
-            if cursor % 8 == 0:
-                _star_commit_cursor("library", queue, cursor, inflight)
-            if cursor % 40 == 0:
-                _babe_remember()
+                _babe_run.update(library=bool(pending), library_next=0, mode="bibliothek",
+                                 current="", cursor=checked, queue=total)
+            for start in range(0, len(pending), 8):
+                runtime.wait("texts")
+                batch = pending[start:start + 8]
+                with _babe_guard:
+                    _babe_run["current"] = batch[0][1]
+                inflight = [pool.submit(_library_fetch, key, name) for key, name in batch]
+                checked += len(batch)
+                _star_commit_cursor("library", checked, total, inflight)
+                with _babe_guard:
+                    _babe_run["cursor"] = checked
+            next_at = time.time() + (runtime.interval() if total else 20)
+            with _babe_guard:
+                _babe_run.update(library=False, library_next=next_at, mode="fertig", current="")
+            _job_cursor_put("library", {"index":checked, "total":total, "done":True, "next":next_at, "checkpoint":time.time()}, force=True)
         except Exception:
             debug_log("server", "star", "text nachzug", {"err": traceback.format_exc()[-240:]})
-            time.sleep(4)
-
+            time.sleep(5)
 
 
 def _babe_names_loop():
@@ -11840,7 +11619,8 @@ def _cb_rooms(gender, offset):
         return {"ok": False, "has_key": stored, "site": "chaturbate", "items": [], "error": "Chaturbate lieferte keine Liste."}
     rows = data.get("results") if isinstance(data, dict) else data
     if isinstance(data, dict) and not isinstance(rows, list):
-        rows = data.get("rooms") or []
+        rows = data.get("rooms")
+    recognized = isinstance(rows, list)
     if not isinstance(rows, list):
         rows = []
     items = []
@@ -11853,12 +11633,45 @@ def _cb_rooms(gender, offset):
         items.append(room)
         if len(items) >= 60:
             break
-    return {"ok": True, "has_key": True, "site": "chaturbate", "items": items, "paged": True}
+    return {"ok": True, "has_key": True, "site": "chaturbate", "items": items, "paged": True,
+            "page_count": len(rows) if recognized else None}
 
 
 _CAM_SITES = live_cam_providers.SITES
 _CAM_ACCOUNT_SITES = live_cam_providers.ACCOUNT_SITES
 _cam_public_sources = None
+_cam_public_statistics_instance = None
+_cam_public_statistics_lock = threading.Lock()
+
+
+def _cam_public_statistics():
+    global _cam_public_statistics_instance
+    with _cam_public_statistics_lock:
+        if _cam_public_statistics_instance is None:
+            from live_cam_public_stats import PublicStatistics
+            _cam_public_statistics_instance = PublicStatistics(globals())
+        return _cam_public_statistics_instance
+
+
+_cam_trends_instance = None
+_cam_trends_lock = threading.Lock()
+
+
+def _cam_trends():
+    global _cam_trends_instance
+    with _cam_trends_lock:
+        if _cam_trends_instance is None:
+            from live_cam_trends import TrendsArchive
+            _cam_trends_instance = TrendsArchive(PROFILE)
+        return _cam_trends_instance
+
+
+def _cam_track_public_page(offset, items, count, priorities):
+    library = _cam_library_load()
+    with _cam_lib_lock:
+        known = [*(library.get('account', {}).get('chaturbate') or []), *(library.get('favs') or []), *priorities]
+    tracked = {key.split(':', 1)[1].lower() for key in known if isinstance(key, str) and key.startswith('chaturbate:')}
+    _cam_trends().page(offset, items, count, tracked)
 
 
 def _cam_extra_sources():
@@ -12370,9 +12183,22 @@ def _cam_blocked(text):
     return "cf-challenge" in sample
 
 
-def _cam_exchange(url, headers, data, timeout, limit, jar):
+class _CamNoRedirect(urllib.request.HTTPRedirectHandler):
+    def __init__(self, permits=None):
+        self.permits = permits
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if self.permits and self.permits(newurl):
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+        return None
+
+
+def _cam_exchange(url, headers, data, timeout, limit, jar, *, allow_redirects=True, redirect_check=None):
     request = urllib.request.Request(url, data=data, headers=headers)
-    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    handlers = [urllib.request.HTTPCookieProcessor(jar)]
+    if not allow_redirects:
+        handlers.append(_CamNoRedirect(redirect_check))
+    opener = urllib.request.build_opener(*handlers)
     try:
         response = opener.open(request, timeout=_cam_timeout(timeout))
     except urllib.error.HTTPError as exc:
@@ -12850,6 +12676,54 @@ def _cb_session_take(raw):
         return "", "Chaturbate hat diese Sitzung nicht angenommen. Melde dich im normalen Browser an und kopiere sessionid neu."
     _cam_session_store("chaturbate", name, jar)
     return name, ""
+
+
+def _cb_follow_change(jar, username, name, wanted):
+    base = 'https://chaturbate.com'
+    page = base + '/followed-cams/'
+    headers = {'User-Agent': _CAM_UA, 'Accept': 'text/html', 'Referer': page}
+    def request(url, data=None):
+        status, content = _cam_exchange(url, headers, data, 8, 500_000, jar, allow_redirects=False)
+        if status == 429:
+            raise ValueError('Chaturbate drosselt die Anfragen gerade. Bitte später erneut versuchen.')
+        if status in (401, 403):
+            raise ValueError('Chaturbate hat die Website-Sitzung nicht bestätigt.')
+        return status, content
+
+    status, content = request(page)
+    actual_user = _cb_logged_name(content.decode('utf-8', 'replace')) if status == 200 else ''
+    if actual_user.casefold() != username.casefold():
+        raise ValueError('Chaturbate hat die Website-Sitzung nicht bestätigt.')
+    target = urllib.parse.quote(name, safe='')
+    headers.update({'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest'})
+    check_url = f'{base}/follow/is_following/{target}/'
+    def following(result):
+        status, content = result
+        if status != 200:
+            return None
+        try:
+            data = json.loads(content)
+        except ValueError:
+            return None
+        value = data.get('following') if isinstance(data, dict) and not data.get('error') else None
+        return value if isinstance(value, bool) else None
+
+    current = following(request(check_url))
+    if current is None:
+        raise ValueError('Chaturbate hat den aktuellen Following-Status nicht bestätigt.')
+    if current == wanted:
+        return current
+    csrf = _cb_csrf(jar)
+    if not csrf:
+        raise ValueError('Für diese Aktion muss die Chaturbate-Sitzung erneut verbunden werden.')
+    headers.update({'X-CSRFToken': csrf, 'Origin': base, 'Content-Type': 'application/x-www-form-urlencoded'})
+    action = 'follow' if wanted else 'unfollow'
+    result = following(request(f'{base}/follow/{action}/{target}/', b'location=AdultClient'))
+    if result is None:
+        result = following(request(check_url))
+    if result != wanted:
+        raise ValueError('Chaturbate hat die Änderung des Following-Status nicht bestätigt.')
+    return result
 
 
 def _cb_account_rooms(jar):
@@ -14424,7 +14298,7 @@ class Handler(BaseHTTPRequestHandler):
             with open(page, "r", encoding="utf-8") as handle:
                 self._send(200, handle.read())
             return
-        if parsed.path in ("/static/offline_videos.js", "/static/offline_videos.css", "/static/hls.min.js", "/static/brand_gold.css", "/static/live_cam_domain.js", "/static/live_cam_store.js", "/static/live_cam_studio.js", "/static/live_cam_studio.css", "/static/live_cam_single_domain.js", "/static/live_cam_single.js", "/static/live_cam_single.css", "/static/live_cam_gallery.js", "/static/live_cam_media_domain.js", "/static/live_cam_media_browser.js", "/static/live_cam_media.js", "/static/live_cam_notifications.js", "/static/live_cam_notifications.css", "/static/live_cam_gallery.css", "/static/live_cam_user.js", "/static/live_cam_user.css", "/static/live_cam_analytics.js", "/static/live_cam_statistics.js", "/static/live_cam_statistics_domain.js", "/static/live_cam_statistics_recorder.js", "/static/live_cam_statistics.css", "/static/live_cam_groups.js", "/static/live_cam_remembered.js", "/static/live_cam_following.js", "/static/live_cam_following.css", "/static/live_cam_discover.js", "/static/live_cam_discover_domain.js", "/static/live_cam_discover.css", "/static/live_cam_groups.css", "/static/live_cam_groups_domain.js", "/static/live_cam_models.js", "/static/live_cam_models.css", "/static/live_cam_models_domain.js", "/static/media_library.js", "/static/media_library.css", "/static/multitube.css", "/static/multitube_domain.js", "/static/multitube_store.js", "/static/multitube.js", "/static/settings_studio.css", "/static/settings_studio.js", "/static/github_sync.js", "/static/settings_domain.js", "/static/settings_schema.json", "/static/tube_profile.css", "/static/tube_profile_domain.js", "/static/tube_profile.js", "/static/tube_consumption.js", "/static/tube_player.js", "/static/tube_insights_domain.js"):
+        if parsed.path in ("/static/live_cam_audible.js", "/static/live_cam_trends.js", "/static/live_cam_transfer.js", "/static/live_cam_profile_videos.js", "/static/live_cam_overview.js", "/static/offline_videos.js", "/static/offline_videos.css", "/static/hls.min.js", "/static/brand_gold.css", "/static/live_cam_domain.js", "/static/live_cam_store.js", "/static/live_cam_studio.js", "/static/live_cam_studio.css", "/static/live_cam_single_domain.js", "/static/live_cam_single.js", "/static/live_cam_single.css", "/static/live_cam_gallery.js", "/static/live_cam_media_domain.js", "/static/live_cam_media_browser.js", "/static/live_cam_media.js", "/static/live_cam_notifications.js", "/static/live_cam_notifications.css", "/static/live_cam_gallery.css", "/static/live_cam_user.js", "/static/live_cam_user.css", "/static/live_cam_analytics.js", "/static/live_cam_statistics.js", "/static/live_cam_statistics_domain.js", "/static/live_cam_statistics_recorder.js", "/static/live_cam_statistics.css", "/static/live_cam_groups.js", "/static/live_cam_remembered.js", "/static/live_cam_following.js", "/static/live_cam_following.css", "/static/live_cam_discover.js", "/static/live_cam_discover_domain.js", "/static/live_cam_discover.css", "/static/live_cam_groups.css", "/static/live_cam_groups_domain.js", "/static/live_cam_models.js", "/static/live_cam_models.css", "/static/live_cam_models_domain.js", "/static/media_library.js", "/static/media_library.css", "/static/multitube.css", "/static/multitube_domain.js", "/static/multitube_store.js", "/static/multitube.js", "/static/settings_studio.css", "/static/settings_studio.js", "/static/github_sync.js", "/static/settings_domain.js", "/static/settings_schema.json", "/static/tube_profile.css", "/static/tube_profile_domain.js", "/static/tube_profile.js", "/static/tube_consumption.js", "/static/tube_player.js", "/static/tube_insights_domain.js"):
             filename = os.path.join(ROOT, "static", parsed.path.rsplit("/", 1)[-1])
             with open(filename, "r", encoding="utf-8") as handle:
                 self._send(200, handle.read(), "text/css; charset=utf-8" if filename.endswith(".css") else "application/json; charset=utf-8" if filename.endswith(".json") else "text/javascript; charset=utf-8", -1)
@@ -15079,7 +14953,13 @@ class Handler(BaseHTTPRequestHandler):
     def _proxy_stream(self, query):
         params = dict(urllib.parse.parse_qsl(query))
         live_cam = params.get("cam") == "1"
+        profile_media = params.get("profile_media")
         url, extra = split_kodi_url(params.get("url") or "")
+        if profile_media:
+            from live_cam_profile_video import belongs, open_source
+            if not belongs(profile_media, url, True):
+                self._send(400, "Diese Videoquelle ist für den Anbieter nicht zugelassen.")
+                return
         if not url.startswith(("http://", "https://")):
             self._send(400, "Ungültige Streamadresse")
             return
@@ -15100,7 +14980,9 @@ class Handler(BaseHTTPRequestHandler):
                 headers["Range"] = self.headers.get("Range")
             req = urllib.request.Request(url, headers=headers)
             try:
-                if live_cam:
+                if profile_media:
+                    response = open_source(profile_media, url, media=True, byte_range=self.headers.get("Range", ""))
+                elif live_cam:
                     from live_cam_http import open_cam_media
                     response = open_cam_media(url, headers, timeout=15)
                 else:
@@ -15113,10 +14995,21 @@ class Handler(BaseHTTPRequestHandler):
                 return
             mime = response.headers.get("Content-Type", "application/octet-stream").split(";")[0]
             playlist = "mpegurl" in mime.lower() or response.geturl().split("?", 1)[0].lower().endswith(".m3u8")
+            if profile_media and mime.lower() in ("text/html", "application/xhtml+xml"):
+                self._send(502, "Der Anbieter hat keine Videodatei geliefert.")
+                return
             if playlist:
                 body = response.read(2_000_000)
                 text = body.decode("utf-8", "replace")
                 playlist_url = response.geturl()
+                if profile_media:
+                    if not text.lstrip("\ufeff\r\n ").startswith("#EXTM3U"):
+                        self._send(502, "Die öffentliche Videowiedergabeliste ist ungültig.")
+                        return
+                    text = rewrite_playlist(text, playlist_url, {"profile_media": profile_media},
+                                            permits=lambda target: belongs(profile_media, target, True))
+                    self._send(200, text, "application/vnd.apple.mpegurl")
+                    return
                 live = _live_playlist(text, playlist_url)
                 if live is None:
                     self._send(502, "Dieser Stream ist nur Werbung.")
@@ -15370,7 +15263,6 @@ def main():
     babe_sync_start()
     _star_service().boxes.start()
     _star_service().library.start()
-    _github_sync().sync.start()
     try:
         api.serve_forever()
     finally:

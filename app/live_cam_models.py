@@ -5,6 +5,7 @@ and inspector navigation stable, without returning the entire library to the UI.
 """
 import copy
 import hashlib
+import heapq
 import json
 import math
 import os
@@ -310,6 +311,51 @@ class ModelsHub:
             rows.append(r)
         self.projection=(cache_key,rows)
         return self.group_service().effective(rows,groups,now,token)
+
+    def overview(self, body):
+        recent = body.get('recent', [])
+        if not isinstance(recent, list) or len(recent) > 6 or any(not self.key(key) for key in recent):
+            raise ValueError('Ungültige Liste zuletzt angesehener Models.')
+        now = int(time.time() * 1000)
+        rows, _ = self.records(now=now)
+        visible = []
+        recent_rows = {}
+        wanted = set(recent)
+        for row in rows:
+            personal = row.get('personal') or {}
+            if personal.get('archived') or personal.get('suggestionHidden') or max(personal.get('pauseUntil') or 0, personal.get('hiddenUntil') or 0) > now:
+                continue
+            if row['status'] == 'live':
+                visible.append(row)
+            if row['id'] in wanted:
+                recent_rows[row['id']] = row
+        live = heapq.nlargest(6, visible, key=lambda row: (bool(row.get('accountFav')), bool(row.get('fav')), row.get('viewers') or 0))
+        fields = ('id', 'site', 'name', 'displayName', 'thumb', 'cover', 'status', 'viewers')
+        def compact(row):
+            return {field: row[field] for field in fields if field in row}
+        return {'ok': True, 'live': [compact(row) for row in live],
+                'recent': [compact(recent_rows[key]) for key in dict.fromkeys(recent) if key in recent_rows]}
+
+    def tag_explorer(self, body):
+        filters = clean_filters(body.get('filters', {}), self.b['_CAM_SITES'])
+        search = body.get('search', '')
+        if not isinstance(search, str) or len(search) > 80:
+            raise ValueError('Ungültiger Suchbegriff für Tags.')
+        search = search.strip().casefold().lstrip('#')
+        chosen = set(words(','.join(filters.get('publicTags', []))))
+        sites = set(filters['sites'])
+        rows, _ = self.records()
+        tags = Counter()
+        total = 0
+        for row in rows:
+            if row['site'] not in sites or row['status'] != 'live':
+                continue
+            terms = set(words(','.join(row.get('tags') or [])))
+            if not chosen.issubset(terms):
+                continue
+            total += 1
+            tags.update(tag for tag in terms - chosen if search in tag)
+        return {'ok':True, 'total':total, 'tags':sorted(tags.items(),key=lambda entry:(-entry[1],entry[0]))[:48]}
 
     def sweep(self):
         now=time.monotonic()
@@ -685,10 +731,25 @@ class ModelsHub:
         try:
             body=json.loads(raw.decode('utf-8') or '{}')
             if not isinstance(body,dict):raise ValueError('Unlesbare Bibliotheksanfrage.')
-            if isinstance(body.get('op'),str) and body['op'].startswith('biography-'):
+            op=body.get('op')
+            if isinstance(op,str) and op.startswith('biography-'):
                 return self.b['_cam_biography_service']().handle(body)
+            if op=='external-model-stats':
+                key=self.key(body.get('id'))
+                if not key.startswith('chaturbate:'):raise ValueError('Externe Statistiken sind für Chaturbate verfügbar.')
+                return {'ok':True,'sources':self.b['_cam_public_statistics']().model(key.split(':',1)[1],body.get('update') is True)}
+            if op=='resolve-profile-video':
+                from live_cam_profile_video import resolve
+                from urllib.error import HTTPError
+                try:
+                    source=resolve(body.get('url'),body.get('file'))
+                except HTTPError as error:
+                    status=error.code;error.close()
+                    return {'ok':False,'error':f'Vom Anbieter wird keine öffentliche Wiedergabe bereitgestellt (HTTP {status}).'}
+                except (OSError,ValueError):
+                    return {'ok':False,'error':'Die öffentliche Videoquelle ist vorübergehend nicht verfügbar.'}
+                return {'ok':True,'source':source}
             with self.lock:
-                op=body.get('op')
                 if isinstance(op,str) and op.startswith('notifications-'):
                     if not hasattr(self,'notifications_hub'):
                         from live_cam_notifications import NotificationsHub
@@ -720,6 +781,24 @@ class ModelsHub:
                     if hasattr(self,'groups_hub'):self.groups_hub.cache=None
                     return result
                 if op=='collector-status':return self.b['_cam_library_sync']().status()
+                if op=='overview':return self.overview(body)
+                if op=='tag-explorer':return self.tag_explorer(body)
+                if op=='catalogue-history':
+                    days=body.get('days',7)
+                    if days not in (1,7,30):raise ValueError('Ungültiger Zeitraum im Katalogverlauf.')
+                    return {'ok':True,'hours':self.b['_cam_trends']().catalogue(days)}
+                if op=='model-history':
+                    key=self.key(body.get('id'))
+                    if not key.startswith('chaturbate:'):raise ValueError('Modelverlauf ist für Chaturbate verfügbar.')
+                    return {'ok':True,'points':self.b['_cam_trends']().model(key.split(':',1)[1])}
+                if op=='camclient-model-map':
+                    library=self.b['_cam_library_load']()
+                    with self.b['_cam_lib_lock']:
+                        identities={}
+                        for key in sorted(library['models']):
+                            if key.startswith('chaturbate:') and self.key(key):
+                                identities.setdefault(key.lower(),key)
+                    return {'ok':True,'identities':{key:value for key,value in identities.items() if key!=value}}
                 if op=='query':return self.query(body)
                 if op=='page':return self.page(body)
                 if op=='metrics':return self.upload_metrics(body)
